@@ -305,10 +305,10 @@ class ProcessDefinition(ABC):
 
                 def define_process(self, builder: Builder):
                     builder.task(self.first_task)
-                    with builder.concurrent():
-                        builder.task(self.second_task)
-                        builder.task(self.third_task)
-                    builder.task(self.forth_task)
+                    with builder.concurrent() as block:
+                        block.task(self.second_task)
+                        block.task(self.third_task)
+                    builder.task(self.fourth_task)
         """
 
     @classmethod
@@ -408,7 +408,7 @@ class ProcessDefinition(ABC):
                 @contextmanager
                 def around_task(self, identifier, step, description, context):
                     start_time = time.time()
-                    with super().around_task(context, identifier, step, description):
+                    with super().around_task(identifier, step, description, context):
                         yield
                     duration = time.time() - start_time
                     logger.info(f"Task took {duration:.2f}s")

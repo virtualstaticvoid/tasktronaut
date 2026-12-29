@@ -103,7 +103,7 @@ By default, tasks execute one after another in the order they are defined. Set t
     from tasktronaut import ExecutionMode, ProcessDefinition
 
     class SequentialProcess(ProcessDefinition):
-        process_execution_mode = ExecutionMode.SEQUENTIAL
+        execution_mode = ExecutionMode.SEQUENTIAL
 
         def define_process(self, builder: Builder):
             builder.task(self.task_a)
@@ -120,7 +120,7 @@ Execute multiple tasks in parallel:
 .. code-block:: python
 
     class ConcurrentProcess(ProcessDefinition):
-        process_execution_mode = ExecutionMode.CONCURRENT
+        execution_mode = ExecutionMode.CONCURRENT
 
         def define_process(self, builder: Builder):
             builder.task(self.task_a)
