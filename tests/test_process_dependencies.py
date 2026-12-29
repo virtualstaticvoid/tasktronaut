@@ -1,6 +1,6 @@
 # pylint: disable=arguments-differ
 import itertools
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from tasktronaut import Builder, ExecutionMode, ProcessDefinition
 from tasktronaut.backend import Backend
@@ -195,3 +195,32 @@ class SubProcessLifecycleTestCase(TestCase):
                     [(f"{definition.__name__} started", len(backend.names))],
                     backend.released,
                 )
+
+
+class ParentsTestCase(TestCase):
+    """Backends which support it are told which processes enclose a task."""
+
+    class ParentsBackend(RecordingBackend):
+        supports_parents = True
+
+    def enqueue(self, backend):
+        with mock.patch.object(
+            backend, "enqueue_perform_task", wraps=backend.enqueue_perform_task
+        ) as enqueue_perform_task:
+            SequentialParentProcess.build().enqueue(backend)
+        return {
+            call.kwargs["function_name"]: call.kwargs
+            for call in enqueue_perform_task.call_args_list
+        }
+
+    def test_only_passed_for_sub_processes(self):
+        calls = self.enqueue(self.ParentsBackend())
+
+        self.assertEqual(
+            [(__name__, "SequentialParentProcess")], calls["child"]["parents"]
+        )
+        self.assertNotIn("parents", calls["first"])
+
+    def test_not_passed_to_other_backends(self):
+        for kwargs in self.enqueue(RecordingBackend()).values():
+            self.assertNotIn("parents", kwargs)

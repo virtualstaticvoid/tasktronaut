@@ -350,6 +350,8 @@ Raise ``CancelProcessError`` from a task to cancel the process:
 
 With the RQ backend, none of the waiting tasks of the process will run, including those of other concurrent branches. Tasks which have already started are left to finish, so they can still be running when ``on_cancelled`` is called. If more than one of them cancels the process, ``on_cancelled`` is called for each.
 
+Cancelling a sub-process also cancels the processes which enclose it. ``on_cancelled`` is called on the definition of the sub-process first, then on each enclosing definition.
+
 
 Advanced Patterns
 -----------------

@@ -156,6 +156,24 @@ class CancelBesideBranch(Recorded):
         builder.task(self.step)
 
 
+class CancelInner(Recorded):
+    def define_process(self, builder: Builder):
+        with builder.sequential() as block:
+            block.task(self.cancel)
+
+
+class CancelMiddle(Recorded):
+    def define_process(self, builder: Builder):
+        with builder.concurrent() as block:
+            block.sub_process(CancelInner)
+
+
+class CancelOuter(Recorded):
+    def define_process(self, builder: Builder):
+        builder.sub_process(CancelMiddle)
+        builder.task(self.step)
+
+
 class CancelProcessTestCase(unittest.TestCase):
     """Cancelling a process must drop every step which follows, not only the next."""
 
@@ -392,4 +410,18 @@ class CancelProcessTestCase(unittest.TestCase):
         self.work()
 
         self.assertEqual(["AlreadyCancelled.on_cancelled"], Recorded.events)
+        self.assert_nothing_waits()
+
+    def test_notifies_enclosing_processes(self):
+        CancelOuter.build().enqueue(RqBackend(self.queue))
+        self.work()
+
+        self.assertEqual(
+            [
+                "CancelInner.on_cancelled",
+                "CancelMiddle.on_cancelled",
+                "CancelOuter.on_cancelled",
+            ],
+            Recorded.events,
+        )
         self.assert_nothing_waits()
