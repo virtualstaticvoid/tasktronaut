@@ -2,13 +2,20 @@ import datetime
 import unittest
 from unittest import mock
 
+import fakeredis
+import rq
+
 from tasktronaut import Backend
+from tasktronaut.backends.rq import RqBackend, RqQueue
 from tasktronaut.process import ConcurrentProcess, SequentialProcess
 from .examples import (
     Arguments,
     Concurrent,
     Each,
     EachWithDescription,
+    LifecycleConcurrentProcess,
+    LifecycleHooks,
+    LifecycleProcess,
     Options,
     Sequential,
     SimpleConcurrent,
@@ -209,3 +216,63 @@ class ProcessTestCase(unittest.TestCase):
 
         kwargs = backend.enqueue_perform_task.call_args.kwargs.get("kwargs")
         self.assertEqual(1, kwargs.get("foo"))
+
+    def run_lifecycle_process(self, definition):
+        """Run the process with an RQ worker, and return the recorded events."""
+        LifecycleHooks.events.clear()
+        self.addCleanup(LifecycleHooks.events.clear)
+
+        connection = fakeredis.FakeStrictRedis()
+        queue = RqQueue("test-lifecycle", connection=connection)
+        definition.build().enqueue(RqBackend(queue))
+        rq.SimpleWorker([queue], connection=connection, queue_class=RqQueue).work(
+            burst=True
+        )
+        return list(LifecycleHooks.events)
+
+    def test_lifecycle_hooks_sequential_sub_process(self):
+        events = self.run_lifecycle_process(LifecycleProcess)
+
+        self.assertEqual(
+            [
+                "LifecycleProcess.on_started",
+                "LifecycleProcess.bar",
+                "LifecycleSubProcess.on_started",
+                "LifecycleSubProcess.foo",
+                "LifecycleSubProcess.foo_ctx",
+                "LifecycleSubProcess.foo_task",
+                "LifecycleSubProcess.on_completed",
+                "LifecycleProcess.baz",
+                "LifecycleProcess.on_completed",
+            ],
+            events,
+        )
+
+    def test_lifecycle_hooks_concurrent_sub_process(self):
+        events = self.run_lifecycle_process(LifecycleConcurrentProcess)
+
+        self.assertEqual(
+            [
+                "LifecycleConcurrentProcess.on_started",
+                "LifecycleConcurrentProcess.bar",
+                "LifecycleConcurrentSubProcess.on_started",
+            ],
+            events[:3],
+        )
+        # concurrent tasks can run in any order
+        self.assertCountEqual(
+            [
+                "LifecycleConcurrentSubProcess.foo",
+                "LifecycleConcurrentSubProcess.foo_ctx",
+                "LifecycleConcurrentSubProcess.foo_task",
+            ],
+            events[3:6],
+        )
+        self.assertEqual(
+            [
+                "LifecycleConcurrentSubProcess.on_completed",
+                "LifecycleConcurrentProcess.baz",
+                "LifecycleConcurrentProcess.on_completed",
+            ],
+            events[6:],
+        )

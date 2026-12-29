@@ -1,7 +1,9 @@
 import datetime
+from contextlib import contextmanager
 from typing import Iterator, List, Optional, Tuple
 
 from tasktronaut import Builder, Context, ExecutionMode, ProcessDefinition, task
+from tasktronaut.types import Description
 
 
 # pylint: disable=disallowed-name
@@ -172,4 +174,63 @@ class SubProcessConcurrent(Methods, ProcessDefinition):
     def define_process(self, builder: Builder):
         builder.task(self.bar)
         builder.sub_process(SimpleConcurrent)
+        builder.task(self.baz)
+
+
+# pylint: disable=unused-argument
+class LifecycleHooks(Methods):
+    """Records the lifecycle hooks and tasks of each process, in the order they run."""
+
+    events: List[str] = []
+
+    def record(self, event: str):
+        self.events.append(f"{type(self).__name__}.{event}")
+
+    def on_started(self, identifier: str):
+        self.record("on_started")
+
+    @contextmanager
+    def around_task(
+        self, identifier: str, step: str, description: Description, context: Context
+    ):
+        self.record(step)
+        yield
+
+    def on_completed(self, identifier: str):
+        self.record("on_completed")
+
+    def on_failed(self, identifier: str, step: str, e: Exception):
+        self.record("on_failed")
+
+    def on_cancelled(self, identifier: str):
+        self.record("on_cancelled")
+
+
+class LifecycleSubProcess(LifecycleHooks, ProcessDefinition):
+    def define_process(self, builder: Builder):
+        builder.task(self.foo)
+        builder.task(self.foo_ctx)
+        builder.task(self.foo_task)
+
+
+class LifecycleProcess(LifecycleHooks, ProcessDefinition):
+    def define_process(self, builder: Builder):
+        builder.task(self.bar)
+        builder.sub_process(LifecycleSubProcess)
+        builder.task(self.baz)
+
+
+class LifecycleConcurrentSubProcess(LifecycleHooks, ProcessDefinition):
+    execution_mode = ExecutionMode.CONCURRENT
+
+    def define_process(self, builder: Builder):
+        builder.task(self.foo)
+        builder.task(self.foo_ctx)
+        builder.task(self.foo_task)
+
+
+class LifecycleConcurrentProcess(LifecycleHooks, ProcessDefinition):
+    def define_process(self, builder: Builder):
+        builder.task(self.bar)
+        builder.sub_process(LifecycleConcurrentSubProcess)
         builder.task(self.baz)
