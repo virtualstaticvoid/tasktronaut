@@ -2,16 +2,35 @@
 Context module.
 """
 
+from .types import Description
+
 
 class Context:  # pylint: disable=too-few-public-methods
     """
-    A context object that carries execution information during process execution.
+    Describes the execution of a single task.
 
-    The Context class serves as a container for state and metadata that may be
-    needed by tasks during process execution. Tasks can optionally accept a
-    Context parameter to access execution-specific information and maintain
-    state across the process.
+    A new context is created each time a task is executed. It is given to
+    :meth:`~tasktronaut.ProcessDefinition.around_task`, and to the task itself if it
+    has a ``context`` parameter. ``around_task`` can set further attributes on it, for
+    the task to use.
 
-    This is a minimal class designed to be extended or used as a base for
-    storing execution context data passed between tasks in a Tasktronaut process.
+    It isn't shared between the tasks of a process, and doesn't hold their arguments,
+    which are passed to each task as keyword arguments.
+
+    :param identifier: Unique identifier of the process instance
+    :type identifier: Optional[str]
+    :param step: Name of the task method being executed
+    :type step: Optional[str]
+    :param description: Human-readable description of the task
+    :type description: Description
     """
+
+    def __init__(
+        self,
+        identifier: str | None = None,
+        step: str | None = None,
+        description: Description = None,
+    ):
+        self.identifier = identifier
+        self.step = step
+        self.description = description

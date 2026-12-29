@@ -1,7 +1,9 @@
 import datetime
 import unittest
 from contextlib import contextmanager
+from functools import partial
 from types import SimpleNamespace
+from typing import Optional
 from unittest import mock
 
 from tasktronaut.builder import Builder
@@ -9,6 +11,7 @@ from tasktronaut.utils import to_dict
 from . import mocks
 
 
+# pylint: disable=too-many-public-methods
 class BuilderTestCase(unittest.TestCase):
     @contextmanager
     def assertWith(self, context):  # pylint: disable=invalid-name
@@ -55,6 +58,13 @@ class BuilderTestCase(unittest.TestCase):
             quux=int,
         )
 
+    def test_expected_arguments_error_message(self):
+        with self.assertRaisesRegex(ValueError, "type 'int', but got 'bar'"):
+            self.builder.expected_arguments(foo=int)
+
+        with self.assertRaisesRegex(ValueError, r"Optional\[int\]|int \| None"):
+            self.builder.expected_arguments(foo=Optional[int])
+
     def test_expected_arguments_invalid_type(self):
         self.assertRaises(
             ValueError,
@@ -95,7 +105,23 @@ class BuilderTestCase(unittest.TestCase):
         self.builder.task(mocks.task_basic)
         self.assertTrue(self.builder.process.steps.append.called)
         step, *_ = self.builder.process.steps.append.call_args[0]
-        self.assertIsNone(step.description)
+        # falls back to the description of the builder
+        self.assertEqual(self.description, step.description)
+
+    def test_task_not_found_on_definition(self):
+        self.builder.process.definition = mocks.MockDefinition
+        for func in (mocks.task_basic, lambda **_: None, partial(print)):
+            with self.subTest(func=func):
+                self.assertRaises(TypeError, self.builder.task, func)
+
+    def test_task_assigned_to_instance(self):
+        class Assigned(mocks.MockBasicDefinition):
+            def __init__(self):
+                self.task_basic = mocks.task_basic
+
+        self.builder.process.definition = Assigned
+        self.builder.task(mocks.task_basic)
+        self.assertTrue(self.builder.process.steps.append.called)
 
     def test_task_with_description(self):
         self.builder.task(
@@ -112,7 +138,30 @@ class BuilderTestCase(unittest.TestCase):
         self.assertEqual("foo", step.description)
 
     def test_sub_process(self):
-        pass
+        class Described(mocks.MockBasicDefinition):
+            description = "described"
+
+            def define_process(self, builder):
+                builder.task(self.step)
+
+            def step(self, **_):
+                pass
+
+        class Undescribed(Described):
+            description = None
+
+        for definition, description, expected in (
+            (Described, "explicit", "explicit"),
+            (Described, None, "described"),
+            (Undescribed, None, self.description),
+        ):
+            with self.subTest(expected=expected):
+                self.builder.sub_process(definition, description=description)
+                process, *_ = self.builder.process.steps.append.call_args[0]
+                self.assertIs(definition, process.definition)
+                self.assertEqual(expected, process.steps[0].description)
+
+        self.assertEqual("described", Described.build().steps[0].description)
 
     def test_each(self):
         def _item(**_):

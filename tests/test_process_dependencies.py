@@ -4,6 +4,7 @@ from unittest import TestCase, mock
 
 from tasktronaut import Builder, ExecutionMode, ProcessDefinition
 from tasktronaut.backend import Backend
+from tasktronaut.types import TaskOptions
 
 
 class RecordingBackend(Backend):
@@ -224,3 +225,33 @@ class ParentsTestCase(TestCase):
     def test_not_passed_to_other_backends(self):
         for kwargs in self.enqueue(RecordingBackend()).values():
             self.assertNotIn("parents", kwargs)
+
+
+class TaskOptionsTestCase(TestCase):
+    """Backends which support it are given the options of the tasks which have any."""
+
+    class OptionsBackend(RecordingBackend):
+        supports_task_options = True
+
+    class OptionsProcess(SequentialSubProcess):
+        def define_process(self, builder: Builder):
+            builder.task(self.child)
+            builder.task(self.child, retries=1)
+
+    def enqueue(self, backend):
+        with mock.patch.object(backend, "enqueue_perform_task") as enqueue_perform_task:
+            self.OptionsProcess.build().enqueue(backend)
+        return [
+            call.kwargs.get("task_options")
+            for call in enqueue_perform_task.call_args_list
+        ]
+
+    def test_supported(self):
+        self.assertEqual(
+            [None, TaskOptions(retries=1)], self.enqueue(self.OptionsBackend())
+        )
+
+    def test_not_supported(self):
+        with self.assertLogs("tasktronaut.process", "WARNING") as logs:
+            self.assertEqual([None, None], self.enqueue(RecordingBackend()))
+        self.assertEqual(1, len(logs.records))

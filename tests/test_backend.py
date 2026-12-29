@@ -2,7 +2,7 @@ import unittest
 from unittest import mock
 
 from tasktronaut.errors import NonRetryableProcessError
-from .mocks import MockBackend, MockDefinition, MockJob
+from .mocks import MockBackend, MockBasicDefinition, MockDefinition, MockJob
 
 
 class BackendTestCase(unittest.TestCase):
@@ -95,7 +95,41 @@ class BackendTestCase(unittest.TestCase):
             description="foo",
             kwargs={},
         )
-        self.assertTrue(mock_hook.called)
+        context = mock_hook.call_args.kwargs["context"]
+        self.assertEqual(self.identifier, context.identifier)
+        self.assertEqual(MockDefinition.task_with_context.__name__, context.step)
+        self.assertEqual("foo", context.description)
+
+    def perform_failing_task(self, parents=()):
+        self.assertRaises(
+            NotImplementedError,
+            self.backend.perform_task,
+            job=MockJob(),
+            identifier=self.identifier,
+            module_name=self.module_name,
+            definition_class=self.definition_class,
+            function_name=MockDefinition.task_fail.__name__,
+            description="foo",
+            kwargs={},
+            parents=parents,
+        )
+
+    @mock.patch.object(MockBasicDefinition, "on_failed")
+    @mock.patch.object(MockDefinition, "on_failed")
+    def test_perform_task_on_failed_of_parents(self, mock_on_failed, mock_parent):
+        # errors of the hooks neither replace the task's, nor stop the others
+        mock_on_failed.side_effect = RuntimeError("hook")
+        mock_parent.side_effect = RuntimeError("parent hook")
+        parent = (MockBasicDefinition.__module__, MockBasicDefinition.__qualname__)
+
+        self.perform_failing_task(parents=[parent, parent])
+
+        self.assertEqual(1, mock_on_failed.call_count)
+        self.assertEqual(2, mock_parent.call_count)
+        identifier, step, error = mock_parent.call_args.args
+        self.assertEqual(self.identifier, identifier)
+        self.assertEqual("task_fail", step)
+        self.assertIsInstance(error, NotImplementedError)
 
     @mock.patch.object(MockDefinition, "on_failed")
     def test_perform_task_on_failed(self, mock_on_failed):

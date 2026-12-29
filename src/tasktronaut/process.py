@@ -7,13 +7,13 @@ import logging
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from typing import Any, Generator, List, Optional, Sequence, Type, Union
+from typing import Any, Generator, Iterator, List, Optional, Sequence, Type, Union
 
 from .backend import Backend, Job
 from .builder import Builder
 from .context import Context
 from .steps import Step, Steps
-from .types import Description, Options
+from .types import Description, Options, TaskOptions
 from .utils import to_dict
 
 logger = logging.getLogger(__name__)
@@ -140,6 +140,16 @@ class Process(ABC):
             kwargs["parents"] = [
                 (parent.__module__, parent.__qualname__) for parent in self.parents
             ]
+        # only given when needed, as for the parents
+        if step.options != TaskOptions():
+            if backend.supports_task_options:
+                kwargs["task_options"] = step.options
+            else:
+                logger.warning(
+                    "%s doesn't support the timeout and retry options of '%s'.",
+                    type(backend).__name__,
+                    step.func.__name__,
+                )
         return backend.enqueue_perform_task(
             function_name=step.func.__name__,
             description=step.description,
@@ -159,6 +169,26 @@ class Process(ABC):
         if self.is_block:
             return backend.enqueue_perform_join(depends_on=depends_on, **kwargs)
         return backend.enqueue_perform_complete(depends_on=depends_on, **kwargs)
+
+    @contextmanager
+    def _release_when_enqueued(
+        self, backend: Backend, start_job: Optional[Job], first: Job
+    ) -> Iterator[None]:
+        """Release the first job once the steps are enqueued, or discard it on error.
+
+        Only applies to the outermost process, which has no ``start_job``.
+        """
+        try:
+            yield
+        except Exception:
+            if start_job is None:
+                try:
+                    backend.discard_start(first)
+                except Exception:  # pylint: disable=broad-exception-caught
+                    logger.exception("Failed to discard process [%s].", self.identifier)
+            raise
+        if start_job is None:
+            backend.release_start(first)
 
     def __str__(self):
         """Return a human-readable string representation of the Process."""
@@ -199,15 +229,14 @@ class SequentialProcess(Process):
 
         job = first = self._enqueue_start(backend, start_job, **base_kwargs)
 
-        for step in self.steps:
-            if isinstance(step, Process):
-                job = step.enqueue(backend=backend, start_job=job)
-            else:
-                job = self._enqueue_task(backend, step, job, **base_kwargs)
+        with self._release_when_enqueued(backend, start_job, first):
+            for step in self.steps:
+                if isinstance(step, Process):
+                    job = step.enqueue(backend=backend, start_job=job)
+                else:
+                    job = self._enqueue_task(backend, step, job, **base_kwargs)
 
-        end = self._enqueue_end(backend, job, **base_kwargs)
-        if start_job is None:
-            backend.release_start(first)
+            end = self._enqueue_end(backend, job, **base_kwargs)
         return end
 
 
@@ -231,16 +260,15 @@ class ConcurrentProcess(Process):
         job = self._enqueue_start(backend, start_job, **base_kwargs)
 
         jobs = []
-        for step in self.steps:
-            if isinstance(step, Process):
-                jobs.append(step.enqueue(backend=backend, start_job=job))
-            else:
-                jobs.append(self._enqueue_task(backend, step, job, **base_kwargs))
+        with self._release_when_enqueued(backend, start_job, job):
+            for step in self.steps:
+                if isinstance(step, Process):
+                    jobs.append(step.enqueue(backend=backend, start_job=job))
+                else:
+                    jobs.append(self._enqueue_task(backend, step, job, **base_kwargs))
 
-        # an empty block must still wait for the step before it
-        end = self._enqueue_end(backend, jobs or job, **base_kwargs)
-        if start_job is None:
-            backend.release_start(job)
+            # an empty block must still wait for the step before it
+            end = self._enqueue_end(backend, jobs or job, **base_kwargs)
         return end
 
 
@@ -296,7 +324,10 @@ class ProcessDefinition(ABC):
     """
 
     description: Description = None
-    """Optional description of the process. Defaults to None."""
+    """
+    Optional description of the process, used for its tasks which don't have their own.
+    Defaults to None.
+    """
 
     execution_mode: ExecutionMode = ExecutionMode.SEQUENTIAL
     """The execution mode for the process (SEQUENTIAL or CONCURRENT)."""
@@ -345,7 +376,8 @@ class ProcessDefinition(ABC):
             process logic.
         :type options: Optional[Options]
         :param kwargs:
-            Additional keyword arguments passed to tasks during execution.
+            Additional keyword arguments passed to tasks during execution. Every task
+            receives all of them, so tasks must accept the ones they don't use.
         :type kwargs: Dict[str, Any]
         :return: A fully configured process ready for execution.
         :rtype: Process
@@ -365,6 +397,7 @@ class ProcessDefinition(ABC):
                 definition=cls,
             ),
             options=options,
+            description=cls.description,
             kwargs=kwargs,
         )
         cls().define_process(builder)
@@ -394,7 +427,7 @@ class ProcessDefinition(ABC):
         description: Description,
         context: Context,  # pylint: disable=unused-argument
     ) -> Generator[None, None, None]:
-        """Lifecycle hook called around an executing a task. It is a context manager
+        """Lifecycle hook called around the execution of a task. It is a context manager
         that wraps individual task execution.
 
         This method provides a context for task execution, allowing pre- and
@@ -408,8 +441,8 @@ class ProcessDefinition(ABC):
         :param description: Human-readable description of the task being executed.
         :type description: Description
         :param context:
-            The context for the invocation of the task. This object can be used to pass
-            additional metadata to the task if needed.
+            The context for the invocation of the task. Attributes can be set on this
+            object to pass additional metadata to the task if needed.
         :type context: Context
 
         :yield: Control is yielded during task execution.
@@ -468,6 +501,10 @@ class ProcessDefinition(ABC):
         This method is invoked automatically when a task raises an exception
         during process execution. Override to implement custom error handling
         such as rollback operations, error notifications, or recovery attempts.
+
+        It is called for every failed attempt, including those which the backend will
+        retry. If a task of a sub-process fails, this is called for the sub-process, and
+        then for each process which encloses it. Errors raised by this method are logged.
 
         :param identifier: The unique identifier of the process instance.
         :type identifier: str

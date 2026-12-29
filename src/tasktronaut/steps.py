@@ -2,9 +2,9 @@
 Steps module.
 """
 
-from typing import Any, Dict, TYPE_CHECKING, Union
+from typing import Any, Dict, Optional, TYPE_CHECKING, Union
 
-from .types import Description, TaskMethod
+from .types import Description, TaskMethod, TaskOptions
 
 if TYPE_CHECKING:
     from .process import Process  # noqa
@@ -25,6 +25,8 @@ class Step:
     :type description: Description
     :ivar kwargs: Keyword arguments to be passed to the function during execution
     :type kwargs: Dict[str, Any]
+    :ivar options: Options for how a backend executes the step
+    :type options: TaskOptions
 
     :param func: The task function to execute
     :type func: TaskMethod
@@ -32,6 +34,8 @@ class Step:
     :type description: Description
     :param kwargs: Additional keyword arguments for the task function
     :type kwargs: Dict[str, Any]
+    :param options: Options for how a backend executes the step
+    :type options: Optional[TaskOptions]
     """
 
     def __init__(
@@ -39,6 +43,7 @@ class Step:
         func: TaskMethod,
         description: Description,
         kwargs: Dict[str, Any],
+        options: Optional[TaskOptions] = None,
     ):
         """
         Initialize a Step instance.
@@ -49,10 +54,13 @@ class Step:
         :type description: Description
         :param kwargs: Keyword arguments to pass to the function
         :type kwargs: Dict[str, Any]
+        :param options: Options for how a backend executes the step
+        :type options: Optional[TaskOptions]
         """
         self.func = func
         self.description = description
         self.kwargs = kwargs
+        self.options = options or TaskOptions()
 
     @property
     def is_process(self) -> bool:

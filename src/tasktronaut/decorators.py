@@ -4,7 +4,14 @@ Decorators module.
 
 from typing import Callable, Optional, Union, cast, overload
 
-from .types import DecoratedTaskMethod, Description, UndecoratedTaskMethod
+from .types import (
+    DecoratedTaskMethod,
+    Description,
+    RetryInterval,
+    TaskOptions,
+    Timeout,
+    UndecoratedTaskMethod,
+)
 
 
 @overload
@@ -13,7 +20,11 @@ def task(func: UndecoratedTaskMethod, /) -> DecoratedTaskMethod: ...
 
 @overload
 def task(
-    *, description: Description = None
+    *,
+    description: Description = None,
+    timeout: Optional[Timeout] = None,
+    retries: Optional[int] = None,
+    retry_interval: Optional[RetryInterval] = None,
 ) -> Callable[[UndecoratedTaskMethod], DecoratedTaskMethod]: ...
 
 
@@ -22,6 +33,9 @@ def task(
     /,
     *,
     description: Description = None,
+    timeout: Optional[Timeout] = None,
+    retries: Optional[int] = None,
+    retry_interval: Optional[RetryInterval] = None,
 ) -> Union[Callable[[UndecoratedTaskMethod], DecoratedTaskMethod], DecoratedTaskMethod]:
     """
     Decorator for marking methods as tasks within a process definition.
@@ -42,6 +56,17 @@ def task(
         This description may be used for logging, documentation generation, or
         user-facing displays of the process flow.
     :type description: :class:`Description` or None
+    :param timeout:
+        How long the task can take before it fails, in seconds or as a string such as
+        ``"10m"``. Use -1 for no timeout. Defaults to that of the backend.
+    :type timeout: Optional[Timeout]
+    :param retries:
+        How many times to retry the task if it fails. Defaults to that of the backend.
+    :type retries: Optional[int]
+    :param retry_interval:
+        How many seconds to wait before each retry, or a sequence of them. Defaults to
+        that of the backend.
+    :type retry_interval: Optional[RetryInterval]
     :return:
         Either the decorated method (when used as a bare decorator) or a
         decorator function (when used with keyword arguments).
@@ -52,8 +77,8 @@ def task(
 
         1. **Bare decorator**: Applied directly without parentheses or with empty
            parentheses, where no description is provided.
-        2. **Parameterized decorator**: Applied with the ``description`` keyword
-           argument to specify a task description.
+        2. **Parameterized decorator**: Applied with keyword arguments to specify a
+           task description, or options for how it is executed.
 
     .. seealso::
         :class:`UndecoratedTaskMethod` -- Type for undecorated task methods
@@ -61,8 +86,13 @@ def task(
         :class:`Description` -- Type for task descriptions
     """
 
+    options = TaskOptions(
+        timeout=timeout, retries=retries, retry_interval=retry_interval
+    )
+
     def _wrapper(f: UndecoratedTaskMethod) -> DecoratedTaskMethod:
         setattr(f, "description", description)
+        setattr(f, "task_options", options)
         return cast(DecoratedTaskMethod, f)
 
     if func is not None:
