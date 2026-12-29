@@ -24,7 +24,13 @@ from rq.registry import ReadyJobRegistry
 from rq.utils import as_text
 
 from ..backend import Backend, Job
-from ..types import Description, ParentDefinitions
+from ..types import (
+    Description,
+    ParentDefinitions,
+    RetryInterval,
+    TaskOptions,
+    Timeout,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -178,20 +184,113 @@ class RqBackend(Backend):
     for asynchronous execution. It leverages RQ's job dependency features to ensure
     proper task ordering and provides Redis-backed persistence of job state.
 
+    The timeout and retry options are the defaults for tasks which don't specify their
+    own. They don't apply to the jobs which call ``on_started`` and ``on_completed``.
+
     :param queue: The RQ Queue instance to which jobs will be enqueued
     :type queue: rq.Queue
+    :param timeout: How long tasks can take before they fail
+    :type timeout: Optional[Timeout]
+    :param retries: How many times to retry tasks which fail
+    :type retries: Optional[int]
+    :param retry_interval: How many seconds to wait before each retry
+    :type retry_interval: Optional[RetryInterval]
     """
 
     supports_parents = True
+    supports_task_options = True
 
-    def __init__(self, queue: rq.Queue):
+    def __init__(
+        self,
+        queue: rq.Queue,
+        *,
+        timeout: Optional[Timeout] = None,
+        retries: Optional[int] = None,
+        retry_interval: Optional[RetryInterval] = None,
+    ):
         """
         Initialize the RQ backend with a queue instance.
 
         :param queue: The RQ Queue instance to which jobs will be enqueued
         :type queue: rq.Queue
+        :param timeout:
+            Default timeout of tasks, in seconds or as a string such as ``"10m"``. Use -1
+            for no timeout. If not provided, the default timeout of the queue is used.
+        :type timeout: Optional[Timeout]
+        :param retries: Default number of times to retry tasks which fail
+        :type retries: Optional[int]
+        :param retry_interval:
+            Default number of seconds to wait before each retry, or a sequence of them
+        :type retry_interval: Optional[RetryInterval]
         """
         self.queue = queue
+        self.task_options = TaskOptions(
+            timeout=timeout, retries=retries, retry_interval=retry_interval
+        )
+        # ids of jobs after which nothing may run, only used for synchronous queues
+        self._cancelled_ids: Set[str] = set()
+
+    def _enqueue(
+        self,
+        func: Any,
+        depends_on: Optional[Union[Job, List[Job]]] = None,
+        **kwargs: Any,
+    ) -> Job:
+        """
+        Enqueue a function to the RQ queue, with the given keyword arguments.
+
+        A synchronous queue runs each job as it is enqueued, so there are no waiting jobs
+        for :meth:`cancel_job` to delete. Instead, the jobs of a process which was
+        cancelled are neither saved nor run.
+
+        :raises RuntimeError: If the queue doesn't return a job to depend on
+        """
+        if not self.queue.is_async and self._follows_cancelled(depends_on):
+            skipped = self.queue.create_job(
+                func, kwargs=kwargs, status=JobStatus.CANCELED
+            )
+            self._cancelled_ids.add(skipped.id)
+            return skipped
+
+        job = self.queue.enqueue(func, depends_on=depends_on, **kwargs)
+        if job is None:
+            raise RuntimeError(
+                f"{type(self.queue).__name__} postponed enqueueing a job, so the steps "
+                "which follow can't depend on it. With django-rq, enqueue the process "
+                "once the transaction commits, with "
+                "`transaction.on_commit(lambda: process.enqueue(backend))`, and don't "
+                "use the `request_finished` commit mode."
+            )
+
+        if not self.queue.is_async and job in self.queue.canceled_job_registry:
+            self._mark_cancelled(job)
+        return job
+
+    def _follows_cancelled(self, depends_on: Optional[Union[Job, List[Job]]]) -> bool:
+        """Check whether any of the dependencies belong to a cancelled process."""
+        if depends_on is None:
+            return False
+        jobs = depends_on if isinstance(depends_on, list) else [depends_on]
+        return any(cast(rq.job.Job, job).id in self._cancelled_ids for job in jobs)
+
+    def _mark_cancelled(self, rq_job: rq.job.Job):
+        """
+        Mark a job, and the jobs of its process which led to it, as cancelled.
+
+        Concurrent branches depend on one of the preceding jobs, rather than on the job
+        which cancelled the process.
+        """
+        identifier = self._process_identifier(rq_job)
+        pending = [rq_job]
+        while pending:
+            job = pending.pop()
+            self._cancelled_ids.add(job.id)
+            pending.extend(
+                dependency
+                for dependency in job.fetch_dependencies()
+                if dependency.id not in self._cancelled_ids
+                and self._process_identifier(dependency) == identifier
+            )
 
     def enqueue_perform_start(
         self,
@@ -238,7 +337,7 @@ class RqBackend(Backend):
             job.save()
             return job
 
-        return self.queue.enqueue(
+        return self._enqueue(
             self.perform_start,
             identifier=identifier,
             module_name=module_name,
@@ -259,9 +358,20 @@ class RqBackend(Backend):
 
         # NOTE: replaces the saved job, rather than using `Queue.enqueue_job`, so that
         #  queue classes which override `enqueue_call` can apply their options to it
-        self.queue.enqueue(
-            cast(str, rq_job.func_name), job_id=rq_job.id, **rq_job.kwargs
-        )
+        self._enqueue(cast(str, rq_job.func_name), job_id=rq_job.id, **rq_job.kwargs)
+
+    def discard_start(self, job: Job):
+        """
+        Cancel the start job saved by :meth:`enqueue_perform_start`.
+
+        Also deletes the jobs which were enqueued to follow it. The start job itself is
+        kept, since RQ considers a dependency which no longer exists as met.
+
+        :param job: The start job of the process
+        :type job: Job
+        """
+        if cast(rq.job.Job, job).get_status() == JobStatus.CREATED:
+            self.cancel_job(job)
 
     def enqueue_perform_task(
         self,
@@ -273,6 +383,7 @@ class RqBackend(Backend):
         kwargs: Dict[str, Any],
         depends_on: Optional[Job] = None,
         parents: ParentDefinitions = (),
+        task_options: Optional[TaskOptions] = None,
     ) -> Job:
         """
         Enqueue a process task for execution to the RQ queue.
@@ -299,6 +410,10 @@ class RqBackend(Backend):
         :type depends_on: Optional[Job]
         :param parents: Definitions of the enclosing processes, innermost first
         :type parents: ParentDefinitions
+        :param task_options:
+            Timeout and retry options of the task, used in preference to the defaults
+            of this backend
+        :type task_options: Optional[TaskOptions]
         :return: RQ Job object representing the enqueued task
         :rtype: Job
         """
@@ -306,9 +421,14 @@ class RqBackend(Backend):
         # only given when needed, so that workers without support can run other tasks
         parents_kwargs = {"task_parents": parents} if parents else {}
 
+        # NOTE: given by name, since rq would otherwise serialize this class as well,
+        #  which not every serializer supports
+        cls = type(self)
+        func = f"{cls.__module__}.{cls.__qualname__}.{cls.rq_perform_task.__name__}"
+
         # NOTE: `description` and `kwargs` are used by rq
-        return self.queue.enqueue(
-            self.rq_perform_task,
+        return self._enqueue(
+            func,
             identifier=identifier,
             module_name=module_name,
             definition_class=definition_class,
@@ -317,7 +437,21 @@ class RqBackend(Backend):
             task_kwargs=kwargs,
             depends_on=depends_on,
             **parents_kwargs,
+            **self._job_options(task_options or TaskOptions()),
         )
+
+    def _job_options(self, task_options: TaskOptions) -> Dict[str, Any]:
+        """Return the arguments of ``Queue.enqueue`` for the options of a task."""
+        options = task_options.merge(self.task_options)
+        job_options: Dict[str, Any] = {}
+        # NOTE: left out if not specified, so that the defaults of the queue apply
+        if options.timeout is not None:
+            job_options["job_timeout"] = options.timeout
+        if options.retries:
+            job_options["retry"] = rq.Retry(
+                max=options.retries, interval=options.retry_interval or 0
+            )
+        return job_options
 
     @classmethod
     def rq_perform_task(
@@ -364,6 +498,16 @@ class RqBackend(Backend):
             kwargs=task_kwargs,
             parents=task_parents,
         )
+
+    @classmethod
+    def prevent_retry(cls, job: Job):
+        """
+        Discard the remaining retries of a job.
+
+        :param job: The RQ job of the task which failed
+        :type job: Job
+        """
+        cast(rq.job.Job, job).retries_left = 0
 
     @classmethod
     def cancel_job(cls, job: Job):
@@ -499,7 +643,7 @@ class RqBackend(Backend):
         :rtype: Job
         """
 
-        return self.queue.enqueue(
+        return self._enqueue(
             self.perform_complete,
             identifier=identifier,
             module_name=module_name,
@@ -530,7 +674,7 @@ class RqBackend(Backend):
         :rtype: Job
         """
 
-        return self.queue.enqueue(
+        return self._enqueue(
             self.perform_join,
             identifier=identifier,
             module_name=module_name,

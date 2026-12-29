@@ -5,12 +5,15 @@ Backend module.
 import inspect
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional, Protocol, Union
+from typing import Any, Dict, List, Optional, Protocol, TYPE_CHECKING, Union
 
 from .context import Context
 from .errors import CancelProcessError, NonRetryableProcessError
 from .types import Description, ParentDefinitions
 from .utils import load_definition
+
+if TYPE_CHECKING:
+    from .process import ProcessDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +62,16 @@ class Backend(ABC):
     :cvar supports_parents:
         Whether :meth:`enqueue_perform_task` accepts a ``parents`` argument, to pass
         on to :meth:`perform_task`. It is only given for the tasks of a sub-process,
-        so that cancelling one also calls ``on_cancelled`` of the enclosing processes.
+        so that ``on_failed`` and ``on_cancelled`` of the enclosing processes are
+        also called.
+    :cvar supports_task_options:
+        Whether :meth:`enqueue_perform_task` accepts a ``task_options`` argument, with the
+        :class:`~tasktronaut.types.TaskOptions` of the task. It is only given for tasks
+        which specify any; otherwise a warning is logged for those tasks.
     """
 
     supports_parents: bool = False
+    supports_task_options: bool = False
 
     @abstractmethod
     def enqueue_perform_start(
@@ -132,6 +141,19 @@ class Backend(ABC):
         :type job: Job
         """
 
+    def discard_start(self, job: Job):
+        """
+        Discard the start job of a process which couldn't be entirely enqueued.
+
+        Called instead of :meth:`release_start` if enqueueing a step raises an error.
+        Backends which hold the start job back should remove the jobs enqueued so far.
+
+        Does nothing by default.
+
+        :param job: The start job of the process
+        :type job: Job
+        """
+
     @abstractmethod
     def enqueue_perform_task(
         self,
@@ -188,10 +210,14 @@ class Backend(ABC):
         Loads the process definition, creates an execution context, and invokes the
         specified task function. Handles three categories of errors:
 
-        - NonRetryableProcessError: Logs error, calls on_failed callback, and re-raises
+        - NonRetryableProcessError: Logs error, prevents the job from being retried, calls
+          on_failed callback, and re-raises
         - CancelProcessError: Cancels the job and its dependents, calls on_cancelled callback
-          of the process, and then of each process which encloses it
-        - Other exceptions: Logs error, calls on_failed callback, and re-raises for retry
+        - Other exceptions: Logs error, calls on_failed callback, and re-raises, so that
+          the backend can retry the job if it is configured to
+
+        The on_failed and on_cancelled callbacks are called on the process, and then on
+        each process which encloses it.
 
         The task execution is wrapped with the definition's around_task context manager,
         allowing the definition to perform setup and teardown logic.
@@ -223,7 +249,11 @@ class Backend(ABC):
         signature = inspect.signature(task_func)
         has_context = "context" in signature.parameters
 
-        context = Context()
+        context = Context(
+            identifier=identifier,
+            step=function_name,
+            description=description,
+        )
         try:
             with definition.around_task(
                 identifier=identifier,
@@ -243,16 +273,14 @@ class Backend(ABC):
                 exc_info=True,
                 stack_info=True,
             )
-            definition.on_failed(identifier, function_name, e)
+            cls.prevent_retry(job)
+            cls._notify_failed(definition, identifier, function_name, e, parents)
             # re-raise error to fail job
             raise
 
         except CancelProcessError:
-            logger.error(
-                "Failed to execute task '%s', the process was cancelled.",
-                function_name,
-                exc_info=True,
-                stack_info=True,
+            logger.info(
+                "Task '%s' cancelled the process [%s].", function_name, identifier
             )
             cls.cancel_job(job)
             definition.on_cancelled(identifier)
@@ -261,15 +289,45 @@ class Backend(ABC):
 
         except Exception as e:
             logger.error(
-                "Failed to execute task '%s' due to an unhandled error. "
-                "The task will be retried.",
+                "Failed to execute task '%s' due to an unhandled error.",
                 function_name,
                 exc_info=True,
                 stack_info=True,
             )
-            definition.on_failed(identifier, function_name, e)
+            cls._notify_failed(definition, identifier, function_name, e, parents)
             # re-raise error to fail job
             raise
+
+    @staticmethod
+    def _notify_failed(
+        definition: "ProcessDefinition",
+        identifier: str,
+        step: str,
+        error: Exception,
+        parents: ParentDefinitions,
+    ):
+        """
+        Call ``on_failed`` of the process, and then of each enclosing process.
+
+        Errors raised by the hooks are only logged, so that the job fails with the
+        error of the task, and each of the processes is notified.
+        """
+        try:
+            definition.on_failed(identifier, step, error)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.exception("Failed to call on_failed [%s].", identifier)
+
+        for module_name, definition_class in parents:
+            try:
+                parent = load_definition(module_name, definition_class)
+                parent.on_failed(identifier, step, error)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception(
+                    "Failed to call on_failed of %s.%s [%s].",
+                    module_name,
+                    definition_class,
+                    identifier,
+                )
 
     @staticmethod
     def _notify_parents_cancelled(identifier: str, parents: ParentDefinitions):
@@ -278,11 +336,23 @@ class Backend(ABC):
             load_definition(module_name, definition_class).on_cancelled(identifier)
 
     @classmethod
+    def prevent_retry(cls, job: Job):
+        """
+        Prevent a job from being retried once it fails.
+
+        Called when a task raises ``NonRetryableProcessError``. Does nothing by
+        default, for backends which don't retry jobs.
+
+        :param job: The job of the task which failed
+        :type job: Job
+        """
+
+    @classmethod
     def cancel_job(cls, job: Job):
         """
         Cancel a job, and delete the jobs which follow it.
 
-        Called when a task raises :class:`CancelProcessError`. Override it if the
+        Called when a task raises ``CancelProcessError``. Override it if the
         job's ``delete_dependents`` only deletes direct dependents, and the remaining
         jobs could still run.
 

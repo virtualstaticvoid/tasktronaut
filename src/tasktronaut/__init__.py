@@ -15,6 +15,7 @@ from .backend import Backend
 from .builder import Builder
 from .context import Context
 from .decorators import task
+from .errors import CancelProcessError, NonRetryableProcessError
 from .process import ExecutionMode, ProcessDefinition
 
 try:
@@ -25,8 +26,10 @@ except PackageNotFoundError:
 __all__ = (
     "Backend",
     "Builder",
+    "CancelProcessError",
     "Context",
     "ExecutionMode",
+    "NonRetryableProcessError",
     "ProcessDefinition",
     "task",
     "__version__",

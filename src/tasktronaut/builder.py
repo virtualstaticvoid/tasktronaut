@@ -15,7 +15,10 @@ from .types import (
     ForEachMethod,
     Options,
     ProcessDefinitionType,
+    RetryInterval,
     TaskMethod,
+    TaskOptions,
+    Timeout,
     TransformMethod,
     Value,
 )
@@ -98,6 +101,10 @@ class Builder:
         .. note::
            This method does not check for additional arguments beyond those specified.
 
+        .. note::
+           Values which Pydantic can convert to the expected type are also accepted, such
+           as ``"5"`` for ``int``. They are not converted; tasks receive the given value.
+
         Example::
 
             builder.expected_arguments(
@@ -113,13 +120,20 @@ class Builder:
                 raise TypeError(f"Argument '{name}' not found.")
 
             if expected_type is not None:
-                arg_type = self.kwargs[name]
+                value = self.kwargs[name]
                 type_adapter = TypeAdapter(expected_type)
                 try:
-                    type_adapter.validate_python(arg_type)
+                    type_adapter.validate_python(value)
                 except ValidationError as e:
+                    # typing constructs, such as `Optional[int]`, are more useful in full
+                    type_name = (
+                        expected_type.__name__
+                        if type(expected_type) is type  # pylint: disable=unidiomatic-typecheck
+                        else expected_type
+                    )
                     raise ValueError(
-                        f"Argument '{name}' is expected to be of type '{arg_type}'."
+                        f"Argument '{name}' is expected to be of type "
+                        f"'{type_name}', but got {value!r}."
                     ) from e
 
     @contextmanager
@@ -140,8 +154,8 @@ class Builder:
         Example::
 
             with builder.concurrent() as b:
-                b.task(task1)
-                b.task(task2)
+                b.task(self.task1)
+                b.task(self.task2)
         """
         from .process import ConcurrentProcess  # pylint: disable=import-outside-toplevel
 
@@ -165,8 +179,8 @@ class Builder:
         Example::
 
             with builder.sequential() as b:
-                b.task(task1)
-                b.task(task2)
+                b.task(self.task1)
+                b.task(self.task2)
         """
         from .process import SequentialProcess  # pylint: disable=import-outside-toplevel
 
@@ -203,10 +217,14 @@ class Builder:
         yield builder
         self.process.steps.append(builder.process)
 
-    def task(
+    def task(  # pylint: disable=too-many-arguments
         self,
         func: TaskMethod,
         description: Description = None,
+        *,
+        timeout: Optional[Timeout] = None,
+        retries: Optional[int] = None,
+        retry_interval: Optional[RetryInterval] = None,
     ):
         """
         Add a task to the process.
@@ -216,28 +234,66 @@ class Builder:
         unless overridden.
 
         :param func:
-            The function to execute as a task. Can be a regular method, a method
-            accepting a Context parameter, or a ``@task`` decorated method.
+            The method of the process definition to execute as a task. Can be a regular
+            method, a method accepting a Context parameter, or a ``@task`` decorated method.
         :type func: TaskMethod
         :param description:
             Optional description for the task. If not provided, uses the function's
             'description' attribute or the builder's description.
         :type description: Description
+        :param timeout:
+            How long the task can take before it fails, in seconds or as a string such
+            as ``"10m"``. Use -1 for no timeout.
+        :type timeout: Optional[Timeout]
+        :param retries: How many times to retry the task if it fails
+        :type retries: Optional[int]
+        :param retry_interval:
+            How many seconds to wait before each retry, or a sequence of them
+        :type retry_interval: Optional[RetryInterval]
+
+        The timeout and retry options which aren't provided are those of the ``@task``
+        decorator, or else those of the backend.
+
+        :raises TypeError:
+            If the function isn't a method of the process definition. Tasks are looked up
+            by name on the definition when they are executed.
 
         Example::
 
-            builder.task(my_task)
-            builder.task(my_task, description="Custom description")
+            builder.task(self.my_task)
+            builder.task(self.my_task, description="Custom description")
+            builder.task(self.my_task, timeout="10m", retries=3, retry_interval=60)
         """
+        self._check_task(func)
+        options = TaskOptions(
+            timeout=timeout, retries=retries, retry_interval=retry_interval
+        )
         self.process.steps.append(
             Step(
                 func=func,
                 description=(
-                    description or getattr(func, "description", self.description)
+                    description
+                    or getattr(func, "description", None)
+                    or self.description
                 ),
                 kwargs=self.kwargs,
+                options=options.merge(getattr(func, "task_options", None)),
             )
         )
+
+    def _check_task(self, func: TaskMethod):
+        """Check that a task can be found by name on the process definition."""
+        definition = self.process.definition
+        name = getattr(func, "__name__", None)
+        # NOTE: tasks can also be assigned to the instance, by its `__init__` method
+        if name is None or not (
+            hasattr(definition, name) or hasattr(definition(), name)
+        ):
+            raise TypeError(
+                f"Task {name or func!r} is not a method of {definition.__qualname__}. "
+                "Tasks must be methods of the process definition, "
+                "with names which don't start with two underscores."
+            )
 
     def sub_process(
         self,
@@ -253,7 +309,9 @@ class Builder:
 
         :param definition: A ProcessDefinition class defining the sub-process
         :type definition: ProcessDefinitionType
-        :param description: Optional description for the sub-process
+        :param description:
+            Optional description for the sub-process. If not provided, uses the
+            definition's description or the builder's description.
         :type description: Description
 
         Example::
@@ -268,7 +326,7 @@ class Builder:
                 parents=[self.process.definition, *self.process.parents],
             ),
             options=self.options,
-            description=description or self.description,
+            description=(description or definition.description or self.description),
             kwargs=self.kwargs,
         )
         definition().define_process(builder)
@@ -284,7 +342,8 @@ class Builder:
         builder for each iteration.
 
         Executes the provided function to generate items, then yields a Builder
-        instance for each item with updated kwargs.
+        instance for each item. The kwargs of each item replace the current kwargs; use
+        :func:`~tasktronaut.utils.to_kwargs` to add to them instead.
 
         The provided function can yield either a dict of kwargs or a tuple of (kwargs, description).
 
@@ -296,7 +355,7 @@ class Builder:
         :type description: Description
         :return: Iterator of Builder instances, one per yielded item
         :rtype: BuilderIterator
-        :yield: Builder with kwargs updated for each iteration
+        :yield: Builder with the kwargs of each iteration
 
         Example::
 
@@ -305,7 +364,7 @@ class Builder:
                     yield {"index": i}
 
             for b in builder.each(self.items):
-                b.task(task_for_item)
+                b.task(self.task_for_item)
 
         .. note::
            The provided function can yield either ``dict`` or ``(dict, str)`` tuples,
@@ -331,8 +390,9 @@ class Builder:
 
         Executes the provided function to generate new kwargs, then yields a Builder
         with the transformed kwargs. Tasks defined within the context use the
-        transformed arguments. The function can return either a dict or a tuple
-        of (dict, description).
+        transformed arguments, which replace the current kwargs; use
+        :func:`~tasktronaut.utils.to_kwargs` to add to them instead. The function can
+        return either a dict or a tuple of (dict, description).
 
         :param func:
             A function that returns a dict of new kwargs or a (dict, str) tuple. The function
@@ -349,8 +409,8 @@ class Builder:
             def double_value(self, value: int, **_):
                 return {"value": value * 2}
 
-            with builder.transform(double_value) as t:
-                t.task(task_with_doubled_value)
+            with builder.transform(self.double_value) as t:
+                t.task(self.task_with_doubled_value)
 
         .. note::
            The transform function can return either ``dict`` or ``(dict, str)``
@@ -383,6 +443,6 @@ class Builder:
         Example::
 
             if builder.option("debug", False):
-                builder.task(verbose_logging)
+                builder.task(self.verbose_logging)
         """
         return cast(Value, getattr(self.options, name, default))

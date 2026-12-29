@@ -3,7 +3,7 @@ Utility and supporting methods.
 """
 
 import importlib
-
+from functools import reduce
 from typing import Any, TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
@@ -60,7 +60,9 @@ def load_definition(
 
     :param module_name: Fully qualified module name to import
     :type module_name: str
-    :param definition_class: Name of the ProcessDefinition class to load from the module
+    :param definition_class:
+        Qualified name of the ProcessDefinition class to load from the module, which is
+        dotted if the class is nested within another
     :type definition_class: str
     :return: A new instance of the specified ProcessDefinition class
     :rtype: ProcessDefinition
@@ -76,6 +78,6 @@ def load_definition(
     # loaded dynamically.
 
     module = importlib.import_module(module_name)
-    definition_type = getattr(module, definition_class)
+    definition_type: Any = reduce(getattr, definition_class.split("."), module)
     # return new instance of definition type
     return cast("ProcessDefinition", definition_type())

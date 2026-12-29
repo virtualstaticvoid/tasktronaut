@@ -27,16 +27,18 @@ To create a process, subclass ``ProcessDefinition`` and implement the ``define_p
             builder.task(self.step_two)
             builder.task(self.step_three)
 
-        def step_one(self):
+        def step_one(self, **kwargs):
             print("Executing step one")
 
-        def step_two(self):
+        def step_two(self, **kwargs):
             print("Executing step two")
 
-        def step_three(self):
+        def step_three(self, **kwargs):
             print("Executing step three")
 
 The ``builder`` object is used to add tasks and structure your process flow.
+
+The other examples in this guide leave out the imports from ``tasktronaut`` and ``typing``, and tasks which aren't relevant.
 
 
 Tasks
@@ -45,29 +47,43 @@ Tasks
 Defining Tasks
 ~~~~~~~~~~~~~~
 
-Tasks are methods that perform work within a process. There are several ways to define tasks:
+Tasks are methods of the process definition that perform work within a process. They are looked up by name when they are executed, so functions defined elsewhere, and methods whose names start with two underscores, can't be used. There are several ways to define tasks:
 
 **Simple Methods:**
 
-Any method can be used as a task:
+Any method can be used as a task. It is called with all of the arguments of the process, as keyword arguments, so accept ``**kwargs`` for the ones it doesn't use:
 
 .. code-block:: python
 
-    def my_task(self, *args, **kwargs):
+    def my_task(self, **kwargs):
         # Task implementation
         pass
 
 **Context-Aware Methods:**
 
-Methods can receive a ``Context`` object to access execution information:
+Methods with a ``context`` parameter receive a ``Context`` object, which describes the execution of the task:
 
 .. code-block:: python
 
     from tasktronaut import Context
 
     def my_task(self, context: Context, **kwargs):
-        # Access runtime information via context
-        pass
+        print(context.identifier)  # of the process
+        print(context.step)  # "my_task"
+        print(context.description)
+
+Each task gets its own context, so it can't be used to pass state from one task to another. The ``around_task`` hook receives the same object, and can set further attributes for the task to use:
+
+.. code-block:: python
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def around_task(self, identifier, step, description, context):
+        with open_connection() as connection:
+            context.connection = connection
+            with super().around_task(identifier, step, description, context):
+                yield
 
 **Task Decorator:**
 
@@ -78,16 +94,18 @@ Use the ``@task`` decorator to add metadata like descriptions:
     from tasktronaut import task
 
     @task(description="Processes data input")
-    def my_task(self, *args, **kwargs):
+    def my_task(self, **kwargs):
         pass
 
     @task()
-    def another_task(self):
+    def another_task(self, **kwargs):
         pass
 
     @task
-    def simple_task(self):
+    def simple_task(self, **kwargs):
         pass
+
+A task without a description uses the one given to the enclosing ``each``, ``transform`` or block, or else the ``description`` of the process definition.
 
 
 Execution Modes
@@ -187,7 +205,22 @@ Specify the input arguments your process accepts with type hints:
         def process_data(self, name: str, count: int, **kwargs):
             pass
 
-These arguments are passed to your tasks and can be accessed via keyword arguments or through the Context object.
+Pass the arguments when building the process:
+
+.. code-block:: python
+
+    process = ProcessWithArguments.build(
+        name="example",
+        count=1,
+        date=datetime.date(2025, 1, 1),
+        tags=["a", "b"],
+        description=None,
+        data={},
+    )
+
+A missing argument raises ``TypeError``, and one of the wrong type raises ``ValueError``. Values which can be converted to the expected type are also accepted, such as ``"5"`` for ``int``, but they aren't converted: tasks receive the value as it was given. Additional arguments aren't checked.
+
+The arguments are passed to every task as keyword arguments. The names ``identifier`` and ``options`` are parameters of ``build``, and ``context`` is used for the ``Context`` object, so don't use them for your own arguments.
 
 
 Conditional Logic
@@ -196,7 +229,7 @@ Conditional Logic
 Using Options
 ~~~~~~~~~~~~~
 
-Include or exclude tasks based on boolean options:
+Include or exclude tasks based on options:
 
 .. code-block:: python
 
@@ -210,7 +243,11 @@ Include or exclude tasks based on boolean options:
             if builder.option("enable_logging", True):
                 builder.task(self.log_results)
 
-The first argument is the option name, and the second is the default value. Tasks are only added if the option is True.
+The first argument is the option name, and the second is the default value. Options are given separately from the arguments, and aren't passed to tasks:
+
+.. code-block:: python
+
+    process = ConditionalProcess.build(options={"enable_validation": True})
 
 
 Iteration
@@ -223,7 +260,7 @@ Iterate over a collection and execute tasks for each item:
 
 .. code-block:: python
 
-    from typing import Iterator
+    from typing import Iterator, List
 
     class IterativeProcess(ProcessDefinition):
         def items(self, files: List[str], **_) -> Iterator[dict]:
@@ -239,11 +276,23 @@ Iterate over a collection and execute tasks for each item:
 
 The ``items`` method is a generator that yields dictionaries of arguments for each iteration.
 
+These *replace* the arguments of the process for the tasks of the iteration. To add to them instead, use ``to_kwargs``:
+
+.. code-block:: python
+
+    from tasktronaut.utils import to_kwargs
+
+    def items(self, files: List[str], **kwargs) -> Iterator[dict]:
+        for file in files:
+            yield to_kwargs(kwargs, filename=file)
+
 **With Descriptions:**
 
 Optionally provide descriptions for each iteration:
 
 .. code-block:: python
+
+    from typing import Iterator, List, Tuple
 
     class IterativeProcessWithDescriptions(ProcessDefinition):
         def items(self, files: List[str], **_) -> Iterator[Tuple[dict, str]]:
@@ -278,13 +327,15 @@ Transform input arguments before executing tasks:
         def process(self, processed_data: str, **kwargs):
             pass
 
-The transform method receives the input arguments and returns a dictionary of transformed arguments.
+The transform method receives the input arguments and returns a dictionary of transformed arguments. As with ``each``, they replace the arguments of the process within the block; use ``to_kwargs`` to add to them instead.
 
 **With Descriptions:**
 
 Include descriptions for transformed sections:
 
 .. code-block:: python
+
+    from typing import Tuple
 
     class TransformingProcessWithDescription(ProcessDefinition):
         def transform_input(self, item_id: int, **_) -> Tuple[dict, str]:
@@ -324,6 +375,34 @@ Sub-processes allow you to compose larger workflows from smaller, reusable proce
 The lifecycle hooks of a sub-process, such as ``on_started`` and ``on_completed``, are called on its own definition, whether it is sequential or concurrent.
 
 
+Failures
+--------
+
+If a task raises an exception, the task fails, and the steps which follow it don't run. With the RQ backend they remain in the deferred job registry, so they carry on if the failed job is requeued and then succeeds.
+
+Override ``on_failed`` to handle failures:
+
+.. code-block:: python
+
+    class ImportProcess(ProcessDefinition):
+        def on_failed(self, identifier: str, step: str, e: Exception):
+            print(f"Failed to execute {step} [{identifier}]: {e}")
+
+If a task of a sub-process fails, ``on_failed`` is called on the definition of the sub-process first, then on each enclosing definition.
+
+Tasks are only retried if they, or the backend, specify ``retries``; see :ref:`retries`. ``on_failed`` is called for each failed attempt. Raise ``NonRetryableProcessError`` to fail a task without retrying it:
+
+.. code-block:: python
+
+    from tasktronaut import NonRetryableProcessError
+
+    def import_file(self, filename: str, **kwargs):
+        if not filename.endswith(".csv"):
+            raise NonRetryableProcessError(f"Unsupported file: {filename}")
+
+``on_failed`` isn't called for errors raised by ``on_started`` or ``on_completed``.
+
+
 Cancellation
 ------------
 
@@ -331,7 +410,7 @@ Raise ``CancelProcessError`` from a task to cancel the process:
 
 .. code-block:: python
 
-    from tasktronaut.errors import CancelProcessError
+    from tasktronaut import CancelProcessError
 
     class ImportProcess(ProcessDefinition):
         def define_process(self, builder: Builder):
@@ -349,6 +428,8 @@ Raise ``CancelProcessError`` from a task to cancel the process:
             print(f"Nothing to import [{identifier}]")
 
 With the RQ backend, none of the waiting tasks of the process will run, including those of other concurrent branches. Tasks which have already started are left to finish, so they can still be running when ``on_cancelled`` is called. If more than one of them cancels the process, ``on_cancelled`` is called for each.
+
+Only tasks can cancel the process. An error raised by a lifecycle hook such as ``on_started``, including ``CancelProcessError``, fails its job instead.
 
 Cancelling a sub-process also cancels the processes which enclose it. ``on_cancelled`` is called on the definition of the sub-process first, then on each enclosing definition.
 
@@ -389,7 +470,7 @@ Best Practices
 - **Keep tasks focused**: Each task should have a single responsibility.
 - **Use descriptions**: Add task descriptions for clarity and debugging.
 - **Handle exceptions**: Include error handling within task methods.
-- **Leverage context**: Use the Context object to access execution metadata when needed.
+- **Leverage context**: Use the Context object to identify the process and step, such as for logging.
 - **Organize related tasks**: Use sub-processes to organize large workflows into logical units.
 - **Document arguments**: Clearly define expected arguments in ``expected_arguments()``.
 - **Use type hints**: Include type hints for better IDE support and documentation.

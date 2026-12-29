@@ -7,12 +7,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+* `timeout`, `retries` and `retry_interval` options for tasks, given to `@task` or `builder.task`, with defaults given to
+  `RqBackend`. Custom backends must set `supports_task_options` for this
+* `Context` now has `identifier`, `step` and `description` attributes
+* `CancelProcessError` and `NonRetryableProcessError` can be imported from `tasktronaut`
+* `Backend.prevent_retry` and `Backend.discard_start`, which custom backends can override
+
 ### Changed
 
 * Upgrade workers before the applications which enqueue processes: jobs now use functions and arguments which
   workers running earlier versions don't have
 * Cancelling a process now also calls `on_cancelled` of the processes which enclose a sub-process. Custom backends
   must set `supports_parents` for this
+* `on_failed` is now also called for the processes which enclose a sub-process, and errors which it raises are logged
+  rather than replacing the error of the task. Custom backends must set `supports_parents` for the enclosing processes
+* `Builder.task` now raises `TypeError` for functions which aren't methods of the process definition; they previously
+  failed when executed
+* The `description` of a process definition is now used for its tasks which don't have their own
+* Enqueueing a process with `django-rq` within a database transaction now raises `RuntimeError`, since its steps would
+  run out of order. Use `transaction.on_commit(lambda: process.enqueue(backend))` instead
+* Cancelling a process is now logged as information rather than as an error
 * The `rq` extra now requires `rq<4`
 
 ### Deprecated
@@ -28,6 +42,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * Cancelling a process with the RQ backend now deletes all of its waiting steps, including those of concurrent branches, so that it can no longer carry on. Steps which have already started still finish
 * Processes no longer start running with the RQ backend until all of their steps are enqueued, so that a step which cancels the process early can't miss the steps still to be enqueued. This doesn't apply to synchronous queues (`is_async=False`)
 * `on_cancelled` is now called when concurrent steps cancel the process at the same time, or when the job was already cancelled
+* `NonRetryableProcessError` now prevents RQ from retrying the job
+* Cancelling a process with a synchronous queue (`is_async=False`) now stops the remaining steps, and no longer calls `on_completed`
+* The RQ backend now works with RQ's `JSONSerializer`
+* Steps which were already enqueued are now deleted if enqueueing the rest of the process fails
+* Process definitions nested within another class can now be executed
+* Tasks decorated with `@task` without a description now use the one from `each`, `transform` or the enclosing block
+* The error raised by `expected_arguments` now reports the expected type
 
 ### Security
 

@@ -6,11 +6,12 @@ from unittest import mock
 import fakeredis
 import rq
 from rq.job import Job, JobStatus
+from rq.serializers import JSONSerializer
 
-from tasktronaut import Builder, ProcessDefinition
+from tasktronaut import Builder, ProcessDefinition, task
 from tasktronaut.backend import Backend
 from tasktronaut.backends.rq import RqBackend, RqQueue
-from tasktronaut.errors import CancelProcessError
+from tasktronaut.errors import CancelProcessError, NonRetryableProcessError
 from tests.examples import LifecycleProcess
 from tests.mocks import MockDefinition
 
@@ -174,6 +175,45 @@ class CancelOuter(Recorded):
         builder.task(self.step)
 
 
+class CancelSynchronously(Recorded):
+    def define_process(self, builder: Builder):
+        with builder.concurrent() as block:
+            with block.sequential() as branch:
+                branch.task(self.step)
+                branch.sub_process(CancelInner)
+            block.task(self.step)
+        builder.task(self.step)
+
+
+class FailWithoutRetry(Recorded):
+    def define_process(self, builder: Builder):
+        builder.task(self.fail)
+
+    def fail(self, **_):
+        self.record("fail")
+        raise NonRetryableProcessError()
+
+
+class RetryQueue(RqQueue):
+    def enqueue_call(self, *args, **kwargs):
+        return super().enqueue_call(*args, **{**kwargs, "retry": rq.Retry(max=2)})
+
+
+class PostponingQueue(RqQueue):
+    """Enqueues later, as django-rq does within a transaction."""
+
+    def enqueue_call(self, *args, **kwargs):
+        return None
+
+
+class CustomBackend(RqBackend):
+    @classmethod
+    def cancel_job(cls, job):
+        Recorded.events.append("cancel_job")
+        super().cancel_job(job)
+
+
+# pylint: disable=too-many-public-methods
 class CancelProcessTestCase(unittest.TestCase):
     """Cancelling a process must drop every step which follows, not only the next."""
 
@@ -425,3 +465,152 @@ class CancelProcessTestCase(unittest.TestCase):
             Recorded.events,
         )
         self.assert_nothing_waits()
+
+    def test_cancel_with_a_synchronous_queue(self):
+        queue = RqQueue("sync", connection=self.connection, is_async=False)
+        backend = RqBackend(queue)
+
+        # the same identifier can be used again
+        for _ in range(2):
+            Recorded.events.clear()
+            CancelSynchronously.build(identifier="test").enqueue(backend)
+            self.assertEqual(
+                [
+                    "CancelSynchronously.step",
+                    "CancelInner.on_cancelled",
+                    "CancelSynchronously.on_cancelled",
+                ],
+                Recorded.events,
+            )
+
+    def test_non_retryable_error_is_not_retried(self):
+        self.queue = RetryQueue(self.queue.name, connection=self.connection)
+        FailWithoutRetry.build().enqueue(RqBackend(self.queue))
+        self.work()
+
+        self.assertEqual(["FailWithoutRetry.fail"], Recorded.events)
+        self.assertEqual(1, self.queue.failed_job_registry.count)
+
+    def test_queue_which_postpones_enqueueing(self):
+        queue = PostponingQueue("postponing", connection=self.connection)
+        with self.assertRaisesRegex(RuntimeError, "on_commit"):
+            CancelFirst.build().enqueue(RqBackend(queue))
+
+    def test_error_while_enqueueing_discards_the_process(self):
+        process = CancelFirst.build()
+        process.steps[-1].kwargs = {"unpicklable": (_ for _ in ())}
+
+        self.assertRaises(TypeError, process.enqueue, RqBackend(self.queue))
+
+        self.assert_nothing_waits()
+        # only the start job remains, since jobs which follow it could be enqueued later
+        (job_id,) = self.queue.canceled_job_registry.get_job_ids()
+        start = Job.fetch(job_id, connection=self.connection)
+        self.assertEqual(JobStatus.CANCELED, start.get_status())
+        self.assertEqual([], start.dependent_ids)
+
+    def test_json_serializer(self):
+        self.queue = RqQueue(
+            self.queue.name, connection=self.connection, serializer=JSONSerializer
+        )
+        CancelOuter.build().enqueue(RqBackend(self.queue))
+        rq.SimpleWorker(
+            [self.queue],
+            connection=self.connection,
+            queue_class=RqQueue,
+            serializer=JSONSerializer,
+        ).work(burst=True)
+
+        self.assertEqual("CancelOuter.on_cancelled", Recorded.events[-1])
+        self.assertEqual(3, len(Recorded.events))
+
+    def test_uses_overrides_of_a_custom_backend(self):
+        CancelFirst.build().enqueue(CustomBackend(self.queue))
+        self.work()
+
+        self.assertEqual(["cancel_job", "CancelFirst.on_cancelled"], Recorded.events)
+
+
+class WithOptions(Recorded):
+    def define_process(self, builder: Builder):
+        builder.task(self.step)
+        builder.task(self.decorated)
+        builder.task(self.decorated, timeout="2m", retries=0)
+
+    @task(timeout=30, retries=2, retry_interval=[1, 5])
+    def decorated(self, **_):
+        self.record("decorated")
+
+
+class Flaky(Recorded):
+    def define_process(self, builder: Builder):
+        builder.task(self.flaky, retries=2)
+        builder.task(self.step)
+
+    def flaky(self, **_):
+        self.record("flaky")
+        if self.events.count("Flaky.flaky") < 3:
+            raise RuntimeError()
+
+    def on_failed(self, identifier: str, step: str, e: Exception):
+        self.record("on_failed")
+
+
+class TaskOptionsTestCase(unittest.TestCase):
+    def setUp(self):
+        self.connection = fakeredis.FakeStrictRedis()
+        self.queue = RqQueue("test", connection=self.connection, default_timeout=99)
+        Recorded.events.clear()
+
+    def enqueue(self, definition, **kwargs):
+        """Return the options of each job, in the order they run."""
+        job = definition.build().enqueue(RqBackend(self.queue, **kwargs))
+        jobs = [job]
+        while job.dependency_ids:
+            job = job.fetch_dependencies()[0]
+            jobs.insert(0, job)
+        return [(job.timeout, job.retries_left, job.retry_intervals) for job in jobs]
+
+    def test_options_of_tasks(self):
+        unspecified = (99, None, None)
+        self.assertEqual(
+            [
+                unspecified,
+                unspecified,
+                (30, 2, [1, 5]),
+                (120, None, None),
+                unspecified,
+            ],
+            self.enqueue(WithOptions),
+        )
+
+    def test_defaults_of_backend_only_apply_to_tasks(self):
+        self.assertEqual(
+            [
+                (99, None, None),
+                (-1, 4, [10]),
+                (30, 2, [1, 5]),
+                (120, None, None),
+                (99, None, None),
+            ],
+            self.enqueue(WithOptions, timeout=-1, retries=4, retry_interval=10),
+        )
+
+    def test_retries_until_the_task_succeeds(self):
+        self.enqueue(Flaky)
+        rq.SimpleWorker(
+            [self.queue], connection=self.connection, queue_class=RqQueue
+        ).work(burst=True)
+
+        self.assertEqual(
+            [
+                "Flaky.flaky",
+                "Flaky.on_failed",
+                "Flaky.flaky",
+                "Flaky.on_failed",
+                "Flaky.flaky",
+                "Flaky.step",
+                "Flaky.on_completed",
+            ],
+            Recorded.events,
+        )

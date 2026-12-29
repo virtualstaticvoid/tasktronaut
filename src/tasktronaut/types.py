@@ -2,6 +2,7 @@
 Type definitions and protocols.
 """
 
+from dataclasses import dataclass, fields
 from types import SimpleNamespace
 from typing import (
     Any,
@@ -23,6 +24,83 @@ if TYPE_CHECKING:
     from .builder import Builder
     from .process import ProcessDefinition
     from .context import Context
+
+Timeout: TypeAlias = Union[int, str]
+"""
+Type alias for the timeout of a task.
+
+Represents a number of seconds, or a string such as ``"90s"``, ``"10m"`` or ``"1h"``.
+Use -1 for no timeout.
+
+:type: Union[int, str]
+"""
+
+RetryInterval: TypeAlias = Union[int, Sequence[int]]
+"""
+Type alias for the interval between the retries of a task.
+
+Represents a number of seconds, or a sequence with the number of seconds to wait before
+each retry.
+
+:type: Union[int, Sequence[int]]
+"""
+
+
+@dataclass(frozen=True)
+class TaskOptions:
+    """
+    Options for how a backend executes a task. Those which are None aren't specified.
+
+    :param timeout: How long the task can take before it fails
+    :type timeout: Optional[Timeout]
+    :param retries: How many times to retry the task if it fails, or 0 to not retry it
+    :type retries: Optional[int]
+    :param retry_interval: How long to wait before retrying the task
+    :type retry_interval: Optional[RetryInterval]
+
+    :raises ValueError: If an option is out of range
+    """
+
+    timeout: Optional[Timeout] = None
+    retries: Optional[int] = None
+    retry_interval: Optional[RetryInterval] = None
+
+    def __post_init__(self):
+        if self.timeout == 0:
+            raise ValueError("timeout must not be 0; use -1 for no timeout.")
+        if self.retries is not None and self.retries < 0:
+            raise ValueError("retries must not be negative.")
+        if self.retry_interval is not None:
+            intervals = (
+                [self.retry_interval]
+                if isinstance(self.retry_interval, int)
+                else self.retry_interval
+            )
+            if not intervals or min(intervals) < 0:
+                raise ValueError("retry_interval must not be empty or negative.")
+
+    def merge(self, defaults: Optional["TaskOptions"]) -> "TaskOptions":
+        """
+        Return these options, with the unspecified ones taken from the defaults.
+
+        :param defaults: The options to fall back to, if any
+        :type defaults: Optional[TaskOptions]
+        :return: The merged options
+        :rtype: TaskOptions
+        """
+        if defaults is None:
+            return self
+        return TaskOptions(
+            **{
+                field.name: (
+                    getattr(defaults, field.name)
+                    if getattr(self, field.name) is None
+                    else getattr(self, field.name)
+                )
+                for field in fields(self)
+            }
+        )
+
 
 UndecoratedTaskMethod: TypeAlias = Callable[..., None]
 """
@@ -47,10 +125,13 @@ class DecoratedTaskMethod(Protocol):  # pylint: disable=too-few-public-methods
     :type __name__: str
     :ivar description: An optional human-readable description of the task.
     :type description: Optional[str]
+    :ivar task_options: Options for how a backend executes the task.
+    :type task_options: TaskOptions
     """
 
     __name__: str
     description: Optional[str]
+    task_options: TaskOptions
 
     def __call__(
         self, *args, context: Optional["Context"] = None, **kwargs
