@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * Nested concurrent blocks now wait for the preceding step, and empty concurrent blocks no longer break the chain
 * Nested concurrent blocks no longer trigger an additional `on_started` call
 * `on_started` is now called for sequential sub-processes, and for concurrent sub-processes only once the preceding step has finished
+* `on_completed` is no longer called at the end of each sequential or concurrent block, only once the process completes. Custom backends must implement `enqueue_perform_join` for this; otherwise they behave as before
 
 ### Security
 

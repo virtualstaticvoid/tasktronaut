@@ -341,3 +341,34 @@ class RqBackend(Backend):
             definition_class=definition_class,
             depends_on=depends_on,
         )
+
+    def enqueue_perform_join(
+        self,
+        identifier: str,
+        module_name: str,
+        definition_class: str,
+        depends_on: Optional[Union[Job, List[Job]]] = None,
+    ) -> Job:
+        """
+        Enqueue a job to the RQ queue which joins the steps of a block.
+
+        :param identifier: Unique identifier for the process execution instance
+        :type identifier: str
+        :param module_name: Fully qualified module name containing the process definition
+        :type module_name: str
+        :param definition_class: Name of the process definition class
+        :type definition_class: str
+        :param depends_on: Optional job or list of jobs that this job depends on.
+            If provided, this job will not execute until all dependencies complete.
+        :type depends_on: Optional[Union[Job, List[Job]]]
+        :return: RQ Job object representing the enqueued job
+        :rtype: Job
+        """
+
+        return self.queue.enqueue(
+            self.perform_join,
+            identifier=identifier,
+            module_name=module_name,
+            definition_class=definition_class,
+            depends_on=depends_on,
+        )

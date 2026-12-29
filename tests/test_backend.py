@@ -21,6 +21,30 @@ class BackendTestCase(unittest.TestCase):
         )
         self.assertTrue(mock_on_started.called)
 
+    @mock.patch.object(MockDefinition, "on_completed")
+    def test_perform_join(self, mock_on_completed):
+        self.backend.perform_join(
+            identifier=self.identifier,
+            module_name=self.module_name,
+            definition_class=self.definition_class,
+        )
+        self.assertFalse(mock_on_completed.called)
+
+    def test_enqueue_perform_join_falls_back_to_complete(self):
+        kwargs = {
+            "identifier": self.identifier,
+            "module_name": self.module_name,
+            "definition_class": self.definition_class,
+            "depends_on": [MockJob()],
+        }
+        with mock.patch.object(
+            self.backend, "enqueue_perform_complete"
+        ) as mock_complete:
+            result = self.backend.enqueue_perform_join(**kwargs)
+
+        mock_complete.assert_called_once_with(**kwargs)
+        self.assertIs(mock_complete.return_value, result)
+
     @mock.patch.object(MockDefinition, "around_task")
     def test_perform_task_around_task(self, mock_around_task):
         self.backend.perform_task(

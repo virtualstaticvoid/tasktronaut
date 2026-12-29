@@ -52,6 +52,9 @@ class Backend(ABC):
     - Process start callbacks
     - Individual task execution with error handling
     - Process completion callbacks
+
+    Backends should also implement :meth:`enqueue_perform_join`, so that blocks of
+    steps within a process don't call the process's completion callback.
     """
 
     @abstractmethod
@@ -297,3 +300,62 @@ class Backend(ABC):
 
         definition = load_definition(module_name, definition_class)
         definition.on_completed(identifier)
+
+    def enqueue_perform_join(
+        self,
+        identifier: str,
+        module_name: str,
+        definition_class: str,
+        depends_on: Optional[Union[Job, List[Job]]] = None,
+    ) -> Job:
+        """
+        Enqueue a job which joins the steps of a block within a process.
+
+        The job marks the end of a sequential or concurrent block, for the next step
+        to depend on. It should run :meth:`perform_join`, which does nothing.
+
+        Backends which don't override this method fall back to
+        :meth:`enqueue_perform_complete`, which keeps the order of the steps but also
+        calls the process completion callback at the end of each block.
+
+        :param identifier: Unique identifier for the process execution instance
+        :type identifier: str
+        :param module_name: Fully qualified module name containing the process definition
+        :type module_name: str
+        :param definition_class: Name of the process definition class
+        :type definition_class: str
+        :param depends_on: Optional job or list of jobs that this job depends on.
+            If provided, this job will not execute until all dependencies complete.
+        :type depends_on: Optional[Union[Job, List[Job]]]
+        :return: Job object representing the enqueued job
+        :rtype: Job
+        """
+        return self.enqueue_perform_complete(
+            identifier=identifier,
+            module_name=module_name,
+            definition_class=definition_class,
+            depends_on=depends_on,
+        )
+
+    @staticmethod
+    def perform_join(
+        identifier: str,
+        module_name: str,
+        definition_class: str,
+    ):
+        """
+        Join the steps of a block, without calling any process callback.
+
+        :param identifier: Unique identifier for the process execution instance
+        :type identifier: str
+        :param module_name: Fully qualified module name containing the process definition
+        :type module_name: str
+        :param definition_class: Name of the process definition class
+        :type definition_class: str
+        """
+        logger.debug(
+            "Joined block of %s.%s process [%s].",
+            module_name,
+            definition_class,
+            identifier,
+        )

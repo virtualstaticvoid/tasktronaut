@@ -33,6 +33,9 @@ class RecordingBackend(Backend):
     def enqueue_perform_complete(self, definition_class, depends_on=None, **_):
         return self.record(f"{definition_class} completed", depends_on)
 
+    def enqueue_perform_join(self, depends_on=None, **_):
+        return self.record("join", depends_on)
+
     def ancestors(self, name):
         """Names of every job which must finish before the named task runs."""
         pending = [job for job, value in self.names.items() if value == name]
@@ -63,6 +66,15 @@ class NestedConcurrentProcess(ProcessDefinition):
 
     def last(self, **_):
         pass
+
+
+class NestedSequentialProcess(NestedConcurrentProcess):
+    def define_process(self, builder: Builder):
+        builder.task(self.first)
+        with builder.sequential() as block:
+            block.task(self.left)
+            block.task(self.right)
+        builder.task(self.last)
 
 
 class EmptyConcurrentProcess(ProcessDefinition):
@@ -122,6 +134,20 @@ class ConcurrentDependenciesTestCase(TestCase):
         self.assertEqual(
             1, list(backend.names.values()).count("NestedConcurrentProcess started")
         )
+
+    def test_process_completes_once_after_every_step(self):
+        for definition in (
+            NestedConcurrentProcess,
+            NestedSequentialProcess,
+            EmptyConcurrentProcess,
+        ):
+            with self.subTest(definition=definition.__name__):
+                backend = RecordingBackend()
+                definition.build().enqueue(backend)
+
+                completed = f"{definition.__name__} completed"
+                self.assertEqual(1, list(backend.names.values()).count(completed))
+                self.assertIn("last", backend.ancestors(completed))
 
     def test_empty_block_keeps_the_chain(self):
         backend = RecordingBackend()
