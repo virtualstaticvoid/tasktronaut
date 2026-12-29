@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * Nested concurrent blocks no longer trigger an additional `on_started` call
 * `on_started` is now called for sequential sub-processes, and for concurrent sub-processes only once the preceding step has finished
 * `on_completed` is no longer called at the end of each sequential or concurrent block, only once the process completes. Custom backends must implement `enqueue_perform_join` for this; otherwise they behave as before
+* Cancelling a process with the RQ backend now deletes all of its waiting steps, including those of concurrent branches, so that it can no longer carry on. Steps which have already started still finish
+* `on_cancelled` is now called when concurrent steps cancel the process at the same time, or when the job was already cancelled
 
 ### Security
 
