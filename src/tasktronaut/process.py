@@ -7,12 +7,12 @@ import logging
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from typing import Any, Generator, List, Optional, Type, Union
+from typing import Any, Generator, List, Optional, Sequence, Type, Union
 
 from .backend import Backend, Job
 from .builder import Builder
 from .context import Context
-from .steps import Steps
+from .steps import Step, Steps
 from .types import Description, Options
 from .utils import to_dict
 
@@ -38,6 +38,10 @@ class Process(ABC):
         with its own ``on_started`` and ``on_completed`` lifecycle calls.
         Defaults to False.
     :type is_block: bool
+    :param parents:
+        Definitions of the processes which enclose this one, innermost first.
+        Defaults to none.
+    :type parents: Sequence[Type[ProcessDefinition]]
 
     :ivar identifier: Unique identifier for this process instance
     :type identifier: str
@@ -47,6 +51,8 @@ class Process(ABC):
     :type steps: Steps
     :ivar is_block: Whether this is a block of steps within a process
     :type is_block: bool
+    :ivar parents: Definitions of the enclosing processes, innermost first
+    :type parents: List[Type[ProcessDefinition]]
     """
 
     def __init__(
@@ -54,6 +60,7 @@ class Process(ABC):
         identifier: str,
         definition: Type["ProcessDefinition"],
         is_block: bool = False,
+        parents: Sequence[Type["ProcessDefinition"]] = (),
     ):
         """Initialize a new Process instance.
 
@@ -63,11 +70,14 @@ class Process(ABC):
         :type definition: Type[ProcessDefinition]
         :param is_block: Whether this is a block of steps within a process
         :type is_block: bool
+        :param parents: Definitions of the enclosing processes, innermost first
+        :type parents: Sequence[Type[ProcessDefinition]]
         """
         self.identifier = identifier
         self.definition: Type[ProcessDefinition] = definition
         self.steps = Steps()
         self.is_block = is_block
+        self.parents: List[Type[ProcessDefinition]] = list(parents)
 
     @property
     def is_process(self) -> bool:
@@ -121,6 +131,22 @@ class Process(ABC):
         if self.is_block and start_job:
             return start_job
         return backend.enqueue_perform_start(depends_on=start_job, **kwargs)
+
+    def _enqueue_task(
+        self, backend: Backend, step: Step, depends_on: Job, **kwargs: Any
+    ) -> Job:
+        """Enqueue the task of a step, and return its job."""
+        if self.parents and backend.supports_parents:
+            kwargs["parents"] = [
+                (parent.__module__, parent.__qualname__) for parent in self.parents
+            ]
+        return backend.enqueue_perform_task(
+            function_name=step.func.__name__,
+            description=step.description,
+            kwargs=step.kwargs,
+            depends_on=depends_on,
+            **kwargs,
+        )
 
     def _enqueue_end(
         self, backend: Backend, depends_on: Union[Job, List[Job]], **kwargs: Any
@@ -176,18 +202,8 @@ class SequentialProcess(Process):
         for step in self.steps:
             if isinstance(step, Process):
                 job = step.enqueue(backend=backend, start_job=job)
-                continue
-
-            kwargs = base_kwargs.copy()
-            kwargs.update(
-                **to_dict(
-                    function_name=step.func.__name__,
-                    depends_on=job,
-                ),
-                description=step.description,
-                kwargs=step.kwargs,
-            )
-            job = backend.enqueue_perform_task(**kwargs)
+            else:
+                job = self._enqueue_task(backend, step, job, **base_kwargs)
 
         end = self._enqueue_end(backend, job, **base_kwargs)
         if start_job is None:
@@ -218,18 +234,8 @@ class ConcurrentProcess(Process):
         for step in self.steps:
             if isinstance(step, Process):
                 jobs.append(step.enqueue(backend=backend, start_job=job))
-                continue
-
-            kwargs = base_kwargs.copy()
-            kwargs.update(
-                **to_dict(
-                    function_name=step.func.__name__,
-                    depends_on=job,
-                ),
-                description=step.description,
-                kwargs=step.kwargs,
-            )
-            jobs.append(backend.enqueue_perform_task(**kwargs))
+            else:
+                jobs.append(self._enqueue_task(backend, step, job, **base_kwargs))
 
         # an empty block must still wait for the step before it
         end = self._enqueue_end(backend, jobs or job, **base_kwargs)
@@ -487,6 +493,10 @@ class ProcessDefinition(ABC):
         This method is invoked automatically when process execution is
         deliberately cancelled before completion. Override to implement custom
         cancellation logic such as cleanup or state restoration.
+
+        If a task of a sub-process cancels, this is called for the sub-process, and
+        then for each process which encloses it. Tasks of concurrent branches which
+        had already started can still be running.
 
         :param identifier: The unique identifier of the process instance.
         :type identifier: str

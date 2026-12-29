@@ -10,6 +10,7 @@ from typing import (
     Iterator,
     Optional,
     Protocol,
+    Sequence,
     TYPE_CHECKING,
     Tuple,
     Type,
@@ -148,6 +149,15 @@ Represents a class type that inherits from ProcessDefinition, used when
 specifying sub-processes or other process references.
 
 :type: Type[ProcessDefinition]
+"""
+
+ParentDefinitions: TypeAlias = Sequence[Tuple[str, str]]
+"""
+Type alias for the definitions of the processes which enclose a sub-process.
+
+Represents the module and class name of each definition, innermost first.
+
+:type: Sequence[Tuple[str, str]]
 """
 
 Options: TypeAlias = Union[SimpleNamespace, Dict[str, Any]]

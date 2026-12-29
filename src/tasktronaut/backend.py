@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Protocol, Union
 
 from .context import Context
 from .errors import CancelProcessError, NonRetryableProcessError
-from .types import Description
+from .types import Description, ParentDefinitions
 from .utils import load_definition
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,14 @@ class Backend(ABC):
 
     Backends should also implement :meth:`enqueue_perform_join`, so that blocks of
     steps within a process don't call the process's completion callback.
+
+    :cvar supports_parents:
+        Whether :meth:`enqueue_perform_task` accepts a ``parents`` argument, to pass
+        on to :meth:`perform_task`. It is only given for the tasks of a sub-process,
+        so that cancelling one also calls ``on_cancelled`` of the enclosing processes.
     """
+
+    supports_parents: bool = False
 
     @abstractmethod
     def enqueue_perform_start(
@@ -173,6 +180,7 @@ class Backend(ABC):
         function_name: str,
         description: Description,
         kwargs: Dict[str, Any],
+        parents: ParentDefinitions = (),
     ):
         """
         Execute a process task with comprehensive error handling.
@@ -182,6 +190,7 @@ class Backend(ABC):
 
         - NonRetryableProcessError: Logs error, calls on_failed callback, and re-raises
         - CancelProcessError: Cancels the job and its dependents, calls on_cancelled callback
+          of the process, and then of each process which encloses it
         - Other exceptions: Logs error, calls on_failed callback, and re-raises for retry
 
         The task execution is wrapped with the definition's around_task context manager,
@@ -201,6 +210,8 @@ class Backend(ABC):
         :type description: Description
         :param kwargs: Keyword arguments to pass to the task function
         :type kwargs: Dict[str, Any]
+        :param parents: Definitions of the enclosing processes, innermost first
+        :type parents: ParentDefinitions
 
         :raises NonRetryableProcessError: When task execution raises a non-retryable error
         :raises Exception: When task execution raises an unhandled error (retryable)
@@ -245,6 +256,7 @@ class Backend(ABC):
             )
             cls.cancel_job(job)
             definition.on_cancelled(identifier)
+            cls._notify_parents_cancelled(identifier, parents)
             # ignore error
 
         except Exception as e:
@@ -258,6 +270,12 @@ class Backend(ABC):
             definition.on_failed(identifier, function_name, e)
             # re-raise error to fail job
             raise
+
+    @staticmethod
+    def _notify_parents_cancelled(identifier: str, parents: ParentDefinitions):
+        """Call ``on_cancelled`` of each enclosing process, innermost first."""
+        for module_name, definition_class in parents:
+            load_definition(module_name, definition_class).on_cancelled(identifier)
 
     @classmethod
     def cancel_job(cls, job: Job):

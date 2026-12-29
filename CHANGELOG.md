@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+* Upgrade workers before the applications which enqueue processes: jobs now use functions and arguments which
+  workers running earlier versions don't have
+* Cancelling a process now also calls `on_cancelled` of the processes which enclose a sub-process. Custom backends
+  must set `supports_parents` for this
+
 ### Deprecated
 
 ### Removed

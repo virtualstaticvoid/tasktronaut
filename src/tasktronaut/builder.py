@@ -194,6 +194,7 @@ class Builder:
                 identifier=self.process.identifier,
                 definition=self.process.definition,
                 is_block=True,
+                parents=self.process.parents,
             ),
             options=self.options,
             description=description or self.description,
@@ -264,6 +265,7 @@ class Builder:
             process=definition.execution_mode.value(
                 identifier=self.process.identifier,
                 definition=definition,
+                parents=[self.process.definition, *self.process.parents],
             ),
             options=self.options,
             description=description or self.description,

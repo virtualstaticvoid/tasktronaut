@@ -24,7 +24,7 @@ from rq.registry import ReadyJobRegistry
 from rq.utils import as_text
 
 from ..backend import Backend, Job
-from ..types import Description
+from ..types import Description, ParentDefinitions
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,8 @@ class RqBackend(Backend):
     :type queue: rq.Queue
     """
 
+    supports_parents = True
+
     def __init__(self, queue: rq.Queue):
         """
         Initialize the RQ backend with a queue instance.
@@ -270,6 +272,7 @@ class RqBackend(Backend):
         description: Optional[str],
         kwargs: Dict[str, Any],
         depends_on: Optional[Job] = None,
+        parents: ParentDefinitions = (),
     ) -> Job:
         """
         Enqueue a process task for execution to the RQ queue.
@@ -294,9 +297,14 @@ class RqBackend(Backend):
             Optional job that this job depends on. If provided,
             this job will not execute until the dependency completes.
         :type depends_on: Optional[Job]
+        :param parents: Definitions of the enclosing processes, innermost first
+        :type parents: ParentDefinitions
         :return: RQ Job object representing the enqueued task
         :rtype: Job
         """
+
+        # only given when needed, so that workers without support can run other tasks
+        parents_kwargs = {"task_parents": parents} if parents else {}
 
         # NOTE: `description` and `kwargs` are used by rq
         return self.queue.enqueue(
@@ -308,6 +316,7 @@ class RqBackend(Backend):
             task_description=description,
             task_kwargs=kwargs,
             depends_on=depends_on,
+            **parents_kwargs,
         )
 
     @classmethod
@@ -319,6 +328,7 @@ class RqBackend(Backend):
         function_name: str,
         task_description: Description,
         task_kwargs: Dict[str, Any],
+        task_parents: ParentDefinitions = (),
     ):
         """
         Execute a process task from within an RQ job context.
@@ -338,6 +348,8 @@ class RqBackend(Backend):
         :type task_description: Description
         :param task_kwargs: Keyword arguments to pass to the task function
         :type task_kwargs: Dict[str, Any]
+        :param task_parents: Definitions of the enclosing processes, innermost first
+        :type task_parents: ParentDefinitions
         """
 
         job = cast(Job, rq.get_current_job())
@@ -350,6 +362,7 @@ class RqBackend(Backend):
             function_name=function_name,
             description=task_description,
             kwargs=task_kwargs,
+            parents=task_parents,
         )
 
     @classmethod
