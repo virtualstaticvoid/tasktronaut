@@ -229,8 +229,7 @@ class Backend(ABC):
                 exc_info=True,
                 stack_info=True,
             )
-            job.cancel()
-            job.delete_dependents()  # clean up
+            cls.cancel_job(job)
             definition.on_cancelled(identifier)
             # ignore error
 
@@ -245,6 +244,21 @@ class Backend(ABC):
             definition.on_failed(identifier, function_name, e)
             # re-raise error to fail job
             raise
+
+    @classmethod
+    def cancel_job(cls, job: Job):
+        """
+        Cancel a job, and delete the jobs which follow it.
+
+        Called when a task raises :class:`CancelProcessError`. Override it if the
+        job's ``delete_dependents`` only deletes direct dependents, and the remaining
+        jobs could still run.
+
+        :param job: The job of the task which cancelled the process
+        :type job: Job
+        """
+        job.cancel()
+        job.delete_dependents()  # clean up
 
     @abstractmethod
     def enqueue_perform_complete(

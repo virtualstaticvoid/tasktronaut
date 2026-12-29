@@ -324,6 +324,33 @@ Sub-processes allow you to compose larger workflows from smaller, reusable proce
 The lifecycle hooks of a sub-process, such as ``on_started`` and ``on_completed``, are called on its own definition, whether it is sequential or concurrent.
 
 
+Cancellation
+------------
+
+Raise ``CancelProcessError`` from a task to cancel the process:
+
+.. code-block:: python
+
+    from tasktronaut.errors import CancelProcessError
+
+    class ImportProcess(ProcessDefinition):
+        def define_process(self, builder: Builder):
+            builder.task(self.check_for_changes)
+            builder.task(self.import_changes)
+
+        def check_for_changes(self, **kwargs):
+            if not has_changes():
+                raise CancelProcessError()
+
+        def import_changes(self, **kwargs):
+            pass
+
+        def on_cancelled(self, identifier: str):
+            print(f"Nothing to import [{identifier}]")
+
+With the RQ backend, none of the waiting tasks of the process will run, including those of other concurrent branches. Tasks which have already started are left to finish, so they can still be running when ``on_cancelled`` is called. If more than one of them cancels the process, ``on_cancelled`` is called for each.
+
+
 Advanced Patterns
 -----------------
 

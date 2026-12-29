@@ -13,10 +13,12 @@ example, ``rq worker --queue-class tasktronaut.backends.rq.RqQueue``.
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Union, cast
+from typing import Any, Dict, List, Optional, Set, Tuple, Union, cast
 
 import rq
+from redis.client import Pipeline
 from redis.exceptions import WatchError
+from rq.exceptions import DeserializationError, InvalidJobOperation
 from rq.job import JobStatus
 from rq.registry import ReadyJobRegistry
 from rq.utils import as_text
@@ -25,6 +27,14 @@ from ..backend import Backend, Job
 from ..types import Description
 
 logger = logging.getLogger(__name__)
+
+WAITING_STATUSES = (
+    JobStatus.DEFERRED,
+    JobStatus.READY_TO_ENQUEUE,
+    JobStatus.QUEUED,
+    JobStatus.SCHEDULED,
+)
+"""Statuses of the jobs which haven't started yet."""
 
 
 class JobScopedReadyJobRegistry(ReadyJobRegistry):
@@ -305,6 +315,112 @@ class RqBackend(Backend):
             description=task_description,
             kwargs=task_kwargs,
         )
+
+    @classmethod
+    def cancel_job(cls, job: Job):
+        """
+        Cancel a job, and delete the jobs of its process which are still waiting.
+
+        Every job which directly or indirectly follows it is deleted, since RQ only
+        deletes direct dependents, and considers a dependency which no longer exists as
+        met. So are the waiting jobs of concurrent branches. Jobs which have already
+        started are left to finish, with nothing left to follow them.
+
+        The jobs are deleted in one transaction, which also removes them from the
+        dependents of the jobs they wait for. Workers watch those dependents while
+        readying jobs, so a worker which has already read a deleted job starts again,
+        rather than writing its status back to Redis.
+
+        :param job: The RQ job of the task which cancelled the process
+        :type job: Job
+        """
+        rq_job = cast(rq.job.Job, job)
+        if not rq_job.is_canceled:
+            rq_job.cancel()
+
+        while True:
+            with rq_job.connection.pipeline() as pipe:
+                try:
+                    waiting = cls._watch_waiting_jobs(rq_job, pipe)
+                    pipe.multi()
+                    for waiting_job, dependency_ids in waiting:
+                        for dependency_id in dependency_ids:
+                            pipe.srem(
+                                rq_job.dependents_key_for(dependency_id), waiting_job.id
+                            )
+                        waiting_job.delete(pipeline=pipe)
+                    pipe.delete(rq_job.dependents_key)
+                    pipe.execute()
+                    return
+                except (WatchError, InvalidJobOperation):
+                    # a job was started, or deleted by another branch which cancelled
+                    logger.debug("Jobs following %s changed; retrying", rq_job.id)
+
+    @classmethod
+    def _watch_waiting_jobs(
+        cls, rq_job: rq.job.Job, pipe: Pipeline
+    ) -> List[Tuple[rq.job.Job, List[str]]]:
+        """
+        Find the waiting jobs of a process, and watch them for changes.
+
+        Follows the dependents of each job, and also its dependencies, which lead to
+        the concurrent branches since they are all joined by a following job.
+
+        :param rq_job: The job which cancelled the process
+        :type rq_job: rq.job.Job
+        :param pipe: The pipeline to watch the jobs with
+        :type pipe: Pipeline
+        :return: The jobs, each with the ids of the jobs it depends on
+        :rtype: List[Tuple[rq.job.Job, List[str]]]
+        """
+        identifier = cls._process_identifier(rq_job)
+        waiting: List[Tuple[rq.job.Job, List[str]]] = []
+        seen = {rq_job.id}
+        following = set(rq_job.dependent_ids) - seen
+        preceding: Set[str] = set()
+
+        while following or preceding:
+            job_ids = [*following, *(preceding - following)]
+            seen.update(job_ids)
+            # watch before reading, so that any later change aborts the transaction
+            pipe.watch(*[rq_job.key_for(job_id) for job_id in job_ids])
+            found = rq_job.__class__.fetch_many(
+                job_ids, connection=rq_job.connection, serializer=rq_job.serializer
+            )
+            next_following: Set[str] = set()
+            next_preceding: Set[str] = set()
+            for found_job in found:
+                # RQ defaults to created if the status is missing; such a remnant of a
+                # job can't run, and `Job.delete` would always raise an error for it
+                if (
+                    found_job is None
+                    or found_job.get_status(refresh=False) == JobStatus.CREATED
+                ):
+                    continue
+                # a following job can also depend on the jobs of other processes
+                if found_job.id not in following and not (
+                    found_job.get_status(refresh=False) in WAITING_STATUSES
+                    and identifier is not None
+                    and cls._process_identifier(found_job) == identifier
+                ):
+                    continue
+                dependency_ids = found_job.dependency_ids
+                waiting.append((found_job, dependency_ids))
+                next_following.update(found_job.dependent_ids)
+                next_preceding.update(dependency_ids)
+            following = next_following - seen
+            preceding = next_preceding - seen
+
+        return waiting
+
+    @staticmethod
+    def _process_identifier(rq_job: rq.job.Job) -> Optional[str]:
+        """Return the identifier of the process a job belongs to, if it has one."""
+        try:
+            return cast(Optional[str], rq_job.kwargs.get("identifier"))
+        except DeserializationError:
+            # not a job of this library
+            return None
 
     def enqueue_perform_complete(
         self,
