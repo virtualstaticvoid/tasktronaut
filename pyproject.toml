@@ -31,7 +31,6 @@ rq = [
 [dependency-groups]
 dev = [
   { include-group = "build" },
-  { include-group = "dagster" },
   { include-group = "django-rq" },
   { include-group = "rq" },
   { include-group = "test" },
@@ -46,9 +45,6 @@ rq = [
 ]
 django-rq = [
   "django-rq>=4.2.0",
-]
-dagster = [
-  "dagster>=1.12.0",
 ]
 test = [
   "fakeredis>=2.40.0",
