@@ -25,7 +25,8 @@ rq = [
   # rq < 3.0 can leave finished jobs in the started job registry when the
   # success-handling transaction is retried (WatchError), so they are later
   # marked failed with AbandonedJobError; rq 3.0 fixes this.
-  "rq>=3.0.0",
+  # capped since `JobScopedReadyJobRegistry` uses private methods of rq.
+  "rq>=3.0.0,<4",
 ]
 
 [dependency-groups]
@@ -41,7 +42,7 @@ dev = [
 ]
 rq = [
   "redis>=7.0.1",
-  "rq>=3.0.0",
+  "rq>=3.0.0,<4",
 ]
 django-rq = [
   "django-rq>=4.2.0",

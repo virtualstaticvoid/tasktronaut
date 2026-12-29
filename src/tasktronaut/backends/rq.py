@@ -41,7 +41,7 @@ class JobScopedReadyJobRegistry(ReadyJobRegistry):
     """
     Ready job registry whose claim of a job only conflicts with changes to that job.
 
-    RQ 3.0 claims each ready dependent job in an optimistic transaction which watches
+    RQ (3.0 and later) claims each ready dependent job in an optimistic transaction which watches
     the queue's shared ready job registry as well as the job. Every worker writes to
     that registry when readying or enqueueing any dependent job, so concurrent
     hand-offs of unrelated jobs abort each other, and the aborted job waits for worker
@@ -58,8 +58,8 @@ class JobScopedReadyJobRegistry(ReadyJobRegistry):
         """
         Move ready jobs from the registry onto the queue.
 
-        Mirrors RQ 3.0's :meth:`rq.registry.ReadyJobRegistry.enqueue_jobs` except for
-        the keys it watches; re-check it against RQ's implementation when upgrading
+        Mirrors :meth:`rq.registry.ReadyJobRegistry.enqueue_jobs`, as of RQ 3.1, except
+        for the keys it watches; re-check it against RQ's implementation when upgrading
         RQ. A job whose claim conflicts with a concurrent change to that job is
         skipped and left for :meth:`cleanup`.
 

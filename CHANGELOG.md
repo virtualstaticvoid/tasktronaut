@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   workers running earlier versions don't have
 * Cancelling a process now also calls `on_cancelled` of the processes which enclose a sub-process. Custom backends
   must set `supports_parents` for this
+* The `rq` extra now requires `rq<4`
 
 ### Deprecated
 
