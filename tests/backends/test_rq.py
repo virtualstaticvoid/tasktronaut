@@ -55,3 +55,15 @@ class RqBackendTestCase(unittest.TestCase):
             depends_on=None,
         )
         self.assertTrue(self.queue.enqueue.called)
+
+    def test_enqueue_perform_join(self):
+        self.backend.enqueue_perform_join(
+            identifier="test",
+            module_name="test",
+            definition_class="test",
+            depends_on=None,
+        )
+        self.queue.enqueue.assert_called_once()
+        self.assertEqual(
+            self.backend.perform_join, self.queue.enqueue.call_args.args[0]
+        )

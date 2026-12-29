@@ -7,7 +7,7 @@ import logging
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from typing import Any, Generator, Optional, Type
+from typing import Any, Generator, List, Optional, Type, Union
 
 from .backend import Backend, Job
 from .builder import Builder
@@ -35,7 +35,8 @@ class Process(ABC):
     :type definition: Type[ProcessDefinition]
     :param is_block:
         Whether this is a block of steps within a process, rather than a process
-        with its own ``on_started`` lifecycle call. Defaults to False.
+        with its own ``on_started`` and ``on_completed`` lifecycle calls.
+        Defaults to False.
     :type is_block: bool
 
     :ivar identifier: Unique identifier for this process instance
@@ -121,6 +122,18 @@ class Process(ABC):
             return start_job
         return backend.enqueue_perform_start(depends_on=start_job, **kwargs)
 
+    def _enqueue_end(
+        self, backend: Backend, depends_on: Union[Job, List[Job]], **kwargs: Any
+    ) -> Job:
+        """Return the job which whatever follows this process depends on.
+
+        The process which a block belongs to still has to complete, so a block only
+        joins its steps, without calling ``on_completed``.
+        """
+        if self.is_block:
+            return backend.enqueue_perform_join(depends_on=depends_on, **kwargs)
+        return backend.enqueue_perform_complete(depends_on=depends_on, **kwargs)
+
     def __str__(self):
         """Return a human-readable string representation of the Process."""
         return (
@@ -176,10 +189,7 @@ class SequentialProcess(Process):
             )
             job = backend.enqueue_perform_task(**kwargs)
 
-        return backend.enqueue_perform_complete(
-            depends_on=job,
-            **base_kwargs,
-        )
+        return self._enqueue_end(backend, job, **base_kwargs)
 
 
 class ConcurrentProcess(Process):
@@ -219,10 +229,7 @@ class ConcurrentProcess(Process):
             jobs.append(backend.enqueue_perform_task(**kwargs))
 
         # an empty block must still wait for the step before it
-        return backend.enqueue_perform_complete(
-            depends_on=jobs or job,
-            **base_kwargs,
-        )
+        return self._enqueue_end(backend, jobs or job, **base_kwargs)
 
 
 class ExecutionMode(enum.Enum):
