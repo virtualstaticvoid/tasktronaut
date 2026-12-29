@@ -30,7 +30,7 @@ For a specific version:
 
 .. code-block:: bash
 
-    pip install "tasktronaut[rq]==0.5.0"
+    pip install "tasktronaut[rq]==0.6.0"
 
 The ``rq`` extra installs `RQ <https://python-rq.org>`_, which the
 :class:`~tasktronaut.backends.rq.RqBackend` uses to execute processes. Leave it out if you
