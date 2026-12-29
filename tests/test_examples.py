@@ -30,10 +30,12 @@ from .examples import (
 class ProcessTestCase(unittest.TestCase):
     def test_build_sequential(self):
         process = SimpleSequential.build()
+        self.assertIsInstance(process, SequentialProcess)
         self.assertEqual(3, len(process.steps))
 
     def test_build_concurrent(self):
         process = SimpleConcurrent.build()
+        self.assertIsInstance(process, ConcurrentProcess)
         self.assertEqual(3, len(process.steps))
 
     def test_build_kwargs(self):
@@ -186,7 +188,7 @@ class ProcessTestCase(unittest.TestCase):
 
         subprocess = process.steps[1]
         self.assertTrue(subprocess.is_process)
-        self.assertIsInstance(subprocess, SequentialProcess)
+        self.assertIsInstance(subprocess, ConcurrentProcess)
         self.assertEqual(3, len(subprocess.steps))
         for step in subprocess.steps:
             self.assertEqual({"foo": "bar"}, step.kwargs)
@@ -207,7 +209,7 @@ class ProcessTestCase(unittest.TestCase):
     def test_concurrent_enqueue(self):
         backend = mock.Mock(spec=Backend)
 
-        process = SimpleSequential.build(foo=1)
+        process = SimpleConcurrent.build(foo=1)
         process.enqueue(backend=backend)
 
         self.assertTrue(backend.enqueue_perform_start.called)

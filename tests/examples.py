@@ -46,7 +46,7 @@ class Methods:
 
 
 class SimpleSequential(Methods, ProcessDefinition):
-    process_execution_mode = ExecutionMode.SEQUENTIAL
+    execution_mode = ExecutionMode.SEQUENTIAL
 
     def define_process(self, builder: Builder):
         builder.task(self.foo)
@@ -55,7 +55,7 @@ class SimpleSequential(Methods, ProcessDefinition):
 
 
 class SimpleConcurrent(Methods, ProcessDefinition):
-    process_execution_mode = ExecutionMode.SEQUENTIAL
+    execution_mode = ExecutionMode.CONCURRENT
 
     def define_process(self, builder: Builder):
         builder.task(self.foo)
