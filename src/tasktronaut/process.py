@@ -7,7 +7,7 @@ import logging
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from typing import Generator, Optional, Type
+from typing import Any, Generator, Optional, Type
 
 from .backend import Backend, Job
 from .builder import Builder
@@ -33,6 +33,10 @@ class Process(ABC):
     :type identifier: str
     :param definition: The ProcessDefinition class that defines the workflow structure
     :type definition: Type[ProcessDefinition]
+    :param is_block:
+        Whether this is a block of steps within a process, rather than a process
+        with its own ``on_started`` lifecycle call. Defaults to False.
+    :type is_block: bool
 
     :ivar identifier: Unique identifier for this process instance
     :type identifier: str
@@ -40,19 +44,29 @@ class Process(ABC):
     :type definition: Type[ProcessDefinition]
     :ivar steps: Collection of steps that comprise this process workflow
     :type steps: Steps
+    :ivar is_block: Whether this is a block of steps within a process
+    :type is_block: bool
     """
 
-    def __init__(self, identifier: str, definition: Type["ProcessDefinition"]):
+    def __init__(
+        self,
+        identifier: str,
+        definition: Type["ProcessDefinition"],
+        is_block: bool = False,
+    ):
         """Initialize a new Process instance.
 
         :param identifier: Unique identifier for this process instance
         :type identifier: str
         :param definition: The ProcessDefinition class that defines the workflow
         :type definition: Type[ProcessDefinition]
+        :param is_block: Whether this is a block of steps within a process
+        :type is_block: bool
         """
         self.identifier = identifier
         self.definition: Type[ProcessDefinition] = definition
         self.steps = Steps()
+        self.is_block = is_block
 
     @property
     def is_process(self) -> bool:
@@ -94,6 +108,19 @@ class Process(ABC):
            management, etc.)
         """
 
+    def _enqueue_start(
+        self, backend: Backend, start_job: Optional[Job], **kwargs: Any
+    ) -> Job:
+        """Return the job which the first steps of this process depend on.
+
+        A block belongs to a process which has already started, so its steps follow
+        on from ``start_job``. A process, including a sub-process, has its own start
+        job, which waits for ``start_job`` if there is one.
+        """
+        if self.is_block and start_job:
+            return start_job
+        return backend.enqueue_perform_start(depends_on=start_job, **kwargs)
+
     def __str__(self):
         """Return a human-readable string representation of the Process."""
         return (
@@ -131,7 +158,7 @@ class SequentialProcess(Process):
             definition_class=self.definition.__qualname__,
         )
 
-        job = start_job or backend.enqueue_perform_start(**base_kwargs)
+        job = self._enqueue_start(backend, start_job, **base_kwargs)
 
         for step in self.steps:
             if isinstance(step, Process):
@@ -172,7 +199,7 @@ class ConcurrentProcess(Process):
             definition_class=self.definition.__qualname__,
         )
 
-        job = start_job or backend.enqueue_perform_start(**base_kwargs)
+        job = self._enqueue_start(backend, start_job, **base_kwargs)
 
         jobs = []
         for step in self.steps:

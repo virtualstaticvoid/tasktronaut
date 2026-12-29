@@ -2,7 +2,7 @@
 import itertools
 from unittest import TestCase
 
-from tasktronaut import Builder, ProcessDefinition
+from tasktronaut import Builder, ExecutionMode, ProcessDefinition
 from tasktronaut.backend import Backend
 
 
@@ -24,14 +24,14 @@ class RecordingBackend(Backend):
         self.parents[job] = depends_on
         return job
 
-    def enqueue_perform_start(self, depends_on=None, **_):
-        return self.record("start", depends_on)
+    def enqueue_perform_start(self, definition_class, depends_on=None, **_):
+        return self.record(f"{definition_class} started", depends_on)
 
     def enqueue_perform_task(self, function_name, depends_on=None, **_):
         return self.record(function_name, depends_on)
 
-    def enqueue_perform_complete(self, depends_on=None, **_):
-        return self.record("complete", depends_on)
+    def enqueue_perform_complete(self, definition_class, depends_on=None, **_):
+        return self.record(f"{definition_class} completed", depends_on)
 
     def ancestors(self, name):
         """Names of every job which must finish before the named task runs."""
@@ -79,6 +79,37 @@ class EmptyConcurrentProcess(ProcessDefinition):
         pass
 
 
+class SequentialSubProcess(ProcessDefinition):
+    def define_process(self, builder: Builder):
+        builder.task(self.child)
+
+    def child(self, **_):
+        pass
+
+
+class ConcurrentSubProcess(SequentialSubProcess):
+    execution_mode = ExecutionMode.CONCURRENT
+
+
+class SequentialParentProcess(ProcessDefinition):
+    sub_process = SequentialSubProcess
+
+    def define_process(self, builder: Builder):
+        builder.task(self.first)
+        builder.sub_process(self.sub_process)
+        builder.task(self.last)
+
+    def first(self, **_):
+        pass
+
+    def last(self, **_):
+        pass
+
+
+class ConcurrentParentProcess(SequentialParentProcess):
+    sub_process = ConcurrentSubProcess
+
+
 class ConcurrentDependenciesTestCase(TestCase):
     def test_nested_block_waits_for_previous_step(self):
         backend = RecordingBackend()
@@ -88,10 +119,38 @@ class ConcurrentDependenciesTestCase(TestCase):
         self.assertIn("first", backend.ancestors("right"))
         self.assertLessEqual({"first", "left", "right"}, backend.ancestors("last"))
         self.assertNotIn("left", backend.ancestors("right"))
-        self.assertEqual(1, list(backend.names.values()).count("start"))
+        self.assertEqual(
+            1, list(backend.names.values()).count("NestedConcurrentProcess started")
+        )
 
     def test_empty_block_keeps_the_chain(self):
         backend = RecordingBackend()
         EmptyConcurrentProcess.build().enqueue(backend)
 
         self.assertIn("first", backend.ancestors("last"))
+
+
+class SubProcessLifecycleTestCase(TestCase):
+    """A sub-process starts after the step before it, and completes before the next."""
+
+    def assert_lifecycle(self, parent, child):
+        backend = RecordingBackend()
+        parent.build().enqueue(backend)
+
+        started, completed = f"{child} started", f"{child} completed"
+        names = list(backend.names.values())
+        self.assertEqual(1, names.count(started))
+        self.assertEqual(1, names.count(completed))
+        self.assertEqual(1, names.count(f"{parent.__name__} started"))
+        self.assertEqual(1, names.count(f"{parent.__name__} completed"))
+
+        self.assertIn("first", backend.ancestors(started))
+        self.assertIn(started, backend.ancestors("child"))
+        self.assertIn("child", backend.ancestors(completed))
+        self.assertIn(completed, backend.ancestors("last"))
+
+    def test_sequential_sub_process(self):
+        self.assert_lifecycle(SequentialParentProcess, "SequentialSubProcess")
+
+    def test_concurrent_sub_process(self):
+        self.assert_lifecycle(ConcurrentParentProcess, "ConcurrentSubProcess")

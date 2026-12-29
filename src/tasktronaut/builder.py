@@ -193,6 +193,7 @@ class Builder:
             process=process_type(
                 identifier=self.process.identifier,
                 definition=self.process.definition,
+                is_block=True,
             ),
             options=self.options,
             description=description or self.description,

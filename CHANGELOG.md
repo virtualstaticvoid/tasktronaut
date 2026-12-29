@@ -16,7 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 * Nested concurrent blocks now wait for the preceding step, and empty concurrent blocks no longer break the chain
-* Nested concurrent blocks and concurrent sub-processes no longer trigger an additional `on_started` call, consistent with sequential ones
+* Nested concurrent blocks no longer trigger an additional `on_started` call
+* `on_started` is now called for sequential sub-processes, and for concurrent sub-processes only once the preceding step has finished
 
 ### Security
 
