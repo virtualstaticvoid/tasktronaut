@@ -321,6 +321,8 @@ Include another ``ProcessDefinition`` as a sub-process:
 
 Sub-processes allow you to compose larger workflows from smaller, reusable process definitions.
 
+The lifecycle hooks of a sub-process, such as ``on_started`` and ``on_completed``, are called on its own definition, whether it is sequential or concurrent.
+
 
 Advanced Patterns
 -----------------
