@@ -13,6 +13,7 @@ class RecordingBackend(Backend):
         self.ids = itertools.count(1)
         self.names = {}
         self.parents = {}
+        self.released = []
 
     def record(self, name, depends_on):
         job = next(self.ids)
@@ -35,6 +36,9 @@ class RecordingBackend(Backend):
 
     def enqueue_perform_join(self, depends_on=None, **_):
         return self.record("join", depends_on)
+
+    def release_start(self, job):
+        self.released.append((self.names[job], len(self.names)))
 
     def ancestors(self, name):
         """Names of every job which must finish before the named task runs."""
@@ -180,3 +184,14 @@ class SubProcessLifecycleTestCase(TestCase):
 
     def test_concurrent_sub_process(self):
         self.assert_lifecycle(ConcurrentParentProcess, "ConcurrentSubProcess")
+
+    def test_releases_only_the_root_once_everything_is_enqueued(self):
+        for definition in (SequentialParentProcess, ConcurrentParentProcess):
+            with self.subTest(definition=definition.__name__):
+                backend = RecordingBackend()
+                definition.build().enqueue(backend)
+
+                self.assertEqual(
+                    [(f"{definition.__name__} started", len(backend.names))],
+                    backend.released,
+                )

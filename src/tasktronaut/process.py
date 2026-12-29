@@ -171,7 +171,7 @@ class SequentialProcess(Process):
             definition_class=self.definition.__qualname__,
         )
 
-        job = self._enqueue_start(backend, start_job, **base_kwargs)
+        job = first = self._enqueue_start(backend, start_job, **base_kwargs)
 
         for step in self.steps:
             if isinstance(step, Process):
@@ -189,7 +189,10 @@ class SequentialProcess(Process):
             )
             job = backend.enqueue_perform_task(**kwargs)
 
-        return self._enqueue_end(backend, job, **base_kwargs)
+        end = self._enqueue_end(backend, job, **base_kwargs)
+        if start_job is None:
+            backend.release_start(first)
+        return end
 
 
 class ConcurrentProcess(Process):
@@ -229,7 +232,10 @@ class ConcurrentProcess(Process):
             jobs.append(backend.enqueue_perform_task(**kwargs))
 
         # an empty block must still wait for the step before it
-        return self._enqueue_end(backend, jobs or job, **base_kwargs)
+        end = self._enqueue_end(backend, jobs or job, **base_kwargs)
+        if start_job is None:
+            backend.release_start(job)
+        return end
 
 
 class ExecutionMode(enum.Enum):
