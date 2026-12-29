@@ -36,6 +36,17 @@ class BuilderTestCase(unittest.TestCase):
             options=self.options,
             description=self.description,
         )
+        self.builder.process.definition.strict_arguments = False
+
+    def test_expected_arguments_strict(self):
+        self.builder.kwargs = {"count": "5"}
+        self.builder.expected_arguments(count=int)
+
+        self.builder.process.definition.strict_arguments = True
+        with self.assertRaisesRegex(ValueError, "type 'int', but got '5'"):
+            self.builder.expected_arguments(count=int)
+        self.builder.expected_arguments(count=str)
+        self.builder.expected_arguments(count=Optional[str])
 
     def test_expected_arguments_valid(self):
         self.builder.expected_arguments(

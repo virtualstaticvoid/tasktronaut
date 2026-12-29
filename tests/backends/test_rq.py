@@ -10,7 +10,7 @@ from rq.serializers import JSONSerializer
 
 from tasktronaut import Builder, ProcessDefinition, task
 from tasktronaut.backend import Backend
-from tasktronaut.backends.rq import RqBackend, RqQueue
+from tasktronaut.backends.rq import DISCARDED_JOB_TTL, RqBackend, RqQueue
 from tasktronaut.errors import CancelProcessError, NonRetryableProcessError
 from tests.examples import LifecycleProcess
 from tests.mocks import MockDefinition
@@ -503,9 +503,14 @@ class CancelProcessTestCase(unittest.TestCase):
         self.assertRaises(TypeError, process.enqueue, RqBackend(self.queue))
 
         self.assert_nothing_waits()
-        # only the start job remains, since jobs which follow it could be enqueued later
-        (job_id,) = self.queue.canceled_job_registry.get_job_ids()
-        start = Job.fetch(job_id, connection=self.connection)
+        # only the start job remains for a while, since jobs which follow it could be
+        # enqueued later
+        (key,) = self.connection.keys("rq:job*")
+        self.assertTrue(0 < self.connection.ttl(key) <= DISCARDED_JOB_TTL)
+        self.assertEqual([], self.queue.canceled_job_registry.get_job_ids())
+        start = Job.fetch(
+            key.decode().removeprefix("rq:job:"), connection=self.connection
+        )
         self.assertEqual(JobStatus.CANCELED, start.get_status())
         self.assertEqual([], start.dependent_ids)
 

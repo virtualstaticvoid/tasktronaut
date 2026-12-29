@@ -104,6 +104,8 @@ class Builder:
         .. note::
            Values which Pydantic can convert to the expected type are also accepted, such
            as ``"5"`` for ``int``. They are not converted; tasks receive the given value.
+           Set :attr:`~tasktronaut.process.ProcessDefinition.strict_arguments` on the
+           process definition to reject them instead.
 
         Example::
 
@@ -114,6 +116,9 @@ class Builder:
                 qux=Optional[datetime.date]
             )
         """
+        # `None` uses the default of the type, which may be configured as strict
+        strict = self.process.definition.strict_arguments or None
+
         # NOTE: this doesn't check for additional arguments
         for name, expected_type in kwargs.items():
             if name not in self.kwargs:
@@ -123,7 +128,7 @@ class Builder:
                 value = self.kwargs[name]
                 type_adapter = TypeAdapter(expected_type)
                 try:
-                    type_adapter.validate_python(value)
+                    type_adapter.validate_python(value, strict=strict)
                 except ValidationError as e:
                     # typing constructs, such as `Optional[int]`, are more useful in full
                     type_name = (

@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+* `strict_arguments` attribute of process definitions, for `expected_arguments` to reject values which would need to be
+  converted to the expected type
 * sales report example process
 * `timeout`, `retries` and `retry_interval` options for tasks, given to `@task` or `builder.task`, with defaults given to
   `RqBackend`. Custom backends must set `supports_task_options` for this
@@ -46,7 +48,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * `NonRetryableProcessError` now prevents RQ from retrying the job
 * Cancelling a process with a synchronous queue (`is_async=False`) now stops the remaining steps, and no longer calls `on_completed`
 * The RQ backend now works with RQ's `JSONSerializer`
-* Steps which were already enqueued are now deleted if enqueueing the rest of the process fails
+* Steps which were already enqueued are now deleted if enqueueing the rest of the process fails. The cancelled start job
+  expires after a day
 * Process definitions nested within another class can now be executed
 * Tasks decorated with `@task` without a description now use the one from `each`, `transform` or the enclosing block
 * The error raised by `expected_arguments` now reports the expected type

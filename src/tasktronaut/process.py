@@ -309,6 +309,10 @@ class ProcessDefinition(ABC):
         The execution mode for the process (SEQUENTIAL or CONCURRENT).
         Defaults to SEQUENTIAL.
     :type execution_mode: ExecutionMode
+    :ivar strict_arguments:
+        Whether expected arguments must already be of the expected type.
+        Defaults to False.
+    :type strict_arguments: bool
 
     Example::
 
@@ -331,6 +335,13 @@ class ProcessDefinition(ABC):
 
     execution_mode: ExecutionMode = ExecutionMode.SEQUENTIAL
     """The execution mode for the process (SEQUENTIAL or CONCURRENT)."""
+
+    strict_arguments: bool = False
+    """
+    Whether :meth:`Builder.expected_arguments` only accepts values which are already of the
+    expected type, rather than also those which can be converted to it, such as ``"5"`` for
+    ``int``. It isn't applied to sub-processes, which have their own. Defaults to False.
+    """
 
     @abstractmethod
     def define_process(self, builder: Builder):  # pragma: no cover
