@@ -11,6 +11,7 @@ from tasktronaut import Builder, ProcessDefinition
 from tasktronaut.backend import Backend
 from tasktronaut.backends.rq import RqBackend, RqQueue
 from tasktronaut.errors import CancelProcessError
+from tests.examples import LifecycleProcess
 from tests.mocks import MockDefinition
 
 
@@ -24,7 +25,7 @@ class RqBackendTestCase(unittest.TestCase):
             identifier="test",
             module_name="test",
             definition_class="test",
-            depends_on=None,
+            depends_on="other",
         )
         self.assertTrue(self.queue.enqueue.called)
 
@@ -128,6 +129,13 @@ class Recorded(ProcessDefinition):  # pylint: disable=abstract-method
 
     def on_cancelled(self, identifier: str):
         self.record("on_cancelled")
+
+
+class CancelFirst(Recorded):
+    def define_process(self, builder: Builder):
+        builder.task(self.cancel)
+        builder.task(self.step)
+        builder.task(self.step)
 
 
 class AlreadyCancelled(Recorded):
@@ -240,6 +248,50 @@ class CancelProcessTestCase(unittest.TestCase):
 
         self.assertTrue(first.is_canceled)
         self.assertEqual([], first.dependent_ids)
+
+    def test_cancelled_while_the_process_is_being_enqueued(self):
+        setup_dependencies = self.queue.setup_dependencies
+
+        def work_after_each_enqueue(job, *args, **kwargs):
+            job = setup_dependencies(job, *args, **kwargs)
+            self.work()
+            return job
+
+        with mock.patch.object(
+            self.queue, "setup_dependencies", side_effect=work_after_each_enqueue
+        ):
+            CancelFirst.build().enqueue(RqBackend(self.queue))
+            self.assertEqual([], Recorded.events)
+        self.work()
+
+        self.assertEqual(["CancelFirst.on_cancelled"], Recorded.events)
+        self.assert_nothing_waits()
+
+    def test_enqueues_the_start_job_with_the_options_of_the_queue(self):
+        # e.g. django-rq's queue class applies its `DEFAULT_RESULT_TTL` setting
+        enqueue_call = self.queue.enqueue_call
+        with mock.patch.object(
+            self.queue,
+            "enqueue_call",
+            side_effect=lambda *a, **kw: enqueue_call(*a, **{**kw, "result_ttl": 42}),
+        ):
+            CancelFirst.build().enqueue(RqBackend(self.queue))
+
+        (job_id,) = self.queue.get_job_ids()
+        start = Job.fetch(job_id, connection=self.connection)
+        self.assertTrue(start.func_name.endswith("perform_start"))
+        self.assertEqual(42, start.result_ttl)
+
+    def test_synchronous_queue(self):
+        queue = RqQueue("sync", connection=self.connection, is_async=False)
+        LifecycleProcess.events.clear()
+        self.addCleanup(LifecycleProcess.events.clear)
+
+        LifecycleProcess.build().enqueue(RqBackend(queue))
+
+        events = LifecycleProcess.events
+        self.assertEqual(1, events.count("LifecycleProcess.on_started"))
+        self.assertEqual("LifecycleProcess.on_completed", events[-1])
 
     def test_another_branch_cancels_concurrently(self):
         left = self.queue.enqueue(print)

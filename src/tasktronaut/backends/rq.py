@@ -204,6 +204,11 @@ class RqBackend(Backend):
         Schedules the execution of the process start callback, which allows the
         process definition to perform initialization logic when execution begins.
 
+        Without ``depends_on`` the job is only saved, and :meth:`release_start` enqueues
+        it once the rest of the process is enqueued. Otherwise a step could cancel the
+        process before the steps which follow are enqueued, and since RQ considers a
+        dependency which no longer exists as met, they would still run.
+
         :param identifier: Unique identifier for the process execution instance
         :type identifier: str
         :param module_name: Fully qualified module name containing the process definition
@@ -217,12 +222,43 @@ class RqBackend(Backend):
         :return: Job object representing the enqueued task
         :rtype: Job
         """
+        # NOTE: a synchronous queue runs each job as it is enqueued, so can't wait
+        if depends_on is None and self.queue.is_async:
+            job = self.queue.create_job(
+                self.perform_start,
+                kwargs={
+                    "identifier": identifier,
+                    "module_name": module_name,
+                    "definition_class": definition_class,
+                },
+                status=JobStatus.CREATED,
+            )
+            job.save()
+            return job
+
         return self.queue.enqueue(
             self.perform_start,
             identifier=identifier,
             module_name=module_name,
             definition_class=definition_class,
             depends_on=depends_on,
+        )
+
+    def release_start(self, job: Job):
+        """
+        Enqueue the start job saved by :meth:`enqueue_perform_start`.
+
+        :param job: The start job of the process
+        :type job: Job
+        """
+        rq_job = cast(rq.job.Job, job)
+        if rq_job.get_status(refresh=False) != JobStatus.CREATED:
+            return  # already enqueued
+
+        # NOTE: replaces the saved job, rather than using `Queue.enqueue_job`, so that
+        #  queue classes which override `enqueue_call` can apply their options to it
+        self.queue.enqueue(
+            cast(str, rq_job.func_name), job_id=rq_job.id, **rq_job.kwargs
         )
 
     def enqueue_perform_task(

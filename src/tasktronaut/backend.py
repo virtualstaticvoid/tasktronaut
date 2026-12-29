@@ -111,6 +111,20 @@ class Backend(ABC):
         definition = load_definition(module_name, definition_class)
         definition.on_started(identifier)
 
+    def release_start(self, job: Job):
+        """
+        Release the start job of a process, once all of its jobs are enqueued.
+
+        Called with the job returned by :meth:`enqueue_perform_start` for the outermost
+        process. Backends which hold that job back until now prevent the process from
+        running, and possibly being cancelled, while it is still being enqueued.
+
+        Does nothing by default, for backends which enqueue the start job directly.
+
+        :param job: The start job of the process
+        :type job: Job
+        """
+
     @abstractmethod
     def enqueue_perform_task(
         self,
