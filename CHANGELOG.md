@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [0.6.0](https://github.com/virtualstaticvoid/tasktronaut/compare/v0.5.0...v0.6.0) - 2026-12-29
+
+### Added
+
 * `strict_arguments` attribute of process definitions, for `expected_arguments` to reject values which would need to be
   converted to the expected type
 * sales report example process
@@ -32,10 +46,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * Cancelling a process is now logged as information rather than as an error
 * The `rq` extra now requires `rq<4`
 
-### Deprecated
-
-### Removed
-
 ### Fixed
 
 * Nested concurrent blocks now wait for the preceding step, and empty concurrent blocks no longer break the chain
@@ -53,8 +63,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * Process definitions nested within another class can now be executed
 * Tasks decorated with `@task` without a description now use the one from `each`, `transform` or the enclosing block
 * The error raised by `expected_arguments` now reports the expected type
-
-### Security
 
 ## [0.5.0](https://github.com/virtualstaticvoid/tasktronaut/compare/v0.4.0...v0.5.0) - 2026-11-17
 
