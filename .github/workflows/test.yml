@@ -108,6 +108,6 @@ jobs:
       - name: Build
         run: uv build
       - name: Smoke test (wheel)
-        run: uv run --isolated --with dist/*.whl tests/smoke_test_rq.py
+        run: uv run --isolated --no-project --with "$(ls dist/*.whl)[rq]" tests/smoke_test_rq.py
       - name: Smoke test (source distribution)
-        run: uv run --isolated --with dist/*.tar.gz tests/smoke_test_rq.py
+        run: uv run --isolated --no-project --with "$(ls dist/*.tar.gz)[rq]" tests/smoke_test_rq.py
