@@ -84,6 +84,14 @@ jobs:
           ./worker --burst 2>&1 | tee "$RUNNER_TEMP/worker.log"
           # the completion job only runs once every task has succeeded
           grep -q "Successfully completed tasktronaut.backend.Backend.perform_complete" "$RUNNER_TEMP/worker.log"
+      - name: Test sales report example
+        working-directory: examples/sales_report
+        run: |
+          set -o pipefail
+          ./example --show
+          ./worker --burst 2>&1 | tee "$RUNNER_TEMP/sales_report.log"
+          # logged by the hook which is called once every task has succeeded
+          grep -q "Report .* is ready" "$RUNNER_TEMP/sales_report.log"
 
   build:
     name: Test Python package build
