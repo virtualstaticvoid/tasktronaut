@@ -4,12 +4,19 @@
 ---
 name: Preparation
 description: Checkout code and prepare Python environment
+inputs:
+  python-version:
+    description: Python version to use, instead of the one in `.python-version`
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
+        # NOTE: takes precedence over the file, unless empty
+        python-version: ${{ inputs.python-version }}
         python-version-file: ".python-version"
     - name: Install uv
       uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
