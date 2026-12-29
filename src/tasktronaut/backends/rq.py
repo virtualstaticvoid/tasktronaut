@@ -42,6 +42,9 @@ WAITING_STATUSES = (
 )
 """Statuses of the jobs which haven't started yet."""
 
+DISCARDED_JOB_TTL = 24 * 60 * 60
+"""How long to keep the start job of a process which couldn't be enqueued, in seconds."""
+
 
 class JobScopedReadyJobRegistry(ReadyJobRegistry):
     """
@@ -365,13 +368,22 @@ class RqBackend(Backend):
         Cancel the start job saved by :meth:`enqueue_perform_start`.
 
         Also deletes the jobs which were enqueued to follow it. The start job itself is
-        kept, since RQ considers a dependency which no longer exists as met.
+        kept for :data:`DISCARDED_JOB_TTL`, in case the queue postponed enqueueing any job
+        which follows it, since RQ considers a dependency which no longer exists as met.
 
         :param job: The start job of the process
         :type job: Job
         """
-        if cast(rq.job.Job, job).get_status() == JobStatus.CREATED:
-            self.cancel_job(job)
+        rq_job = cast(rq.job.Job, job)
+        if rq_job.get_status() != JobStatus.CREATED:
+            return
+
+        self.cancel_job(job)
+        with rq_job.connection.pipeline() as pipe:
+            # RQ never removes jobs which no longer exist from this registry
+            self.queue.canceled_job_registry.remove(rq_job, pipeline=pipe)
+            pipe.expire(rq_job.key, DISCARDED_JOB_TTL)
+            pipe.execute()
 
     def enqueue_perform_task(
         self,

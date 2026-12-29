@@ -220,6 +220,19 @@ Pass the arguments when building the process:
 
 A missing argument raises ``TypeError``, and one of the wrong type raises ``ValueError``. Values which can be converted to the expected type are also accepted, such as ``"5"`` for ``int``, but they aren't converted: tasks receive the value as it was given. Additional arguments aren't checked.
 
+Set ``strict_arguments`` to only accept values which are already of the expected type:
+
+.. code-block:: python
+
+    class StrictProcess(ProcessDefinition):
+        strict_arguments = True
+
+        def define_process(self, builder: Builder):
+            builder.expected_arguments(count=int)  # "5", 5.0 and True raise ValueError
+            builder.task(self.process_data)
+
+It only applies to the definition it is set on, so set it on sub-processes as well if needed.
+
 The arguments are passed to every task as keyword arguments. The names ``identifier`` and ``options`` are parameters of ``build``, and ``context`` is used for the ``Context`` object, so don't use them for your own arguments.
 
 
