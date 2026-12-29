@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+* sales report example process
 * `timeout`, `retries` and `retry_interval` options for tasks, given to `@task` or `builder.task`, with defaults given to
   `RqBackend`. Custom backends must set `supports_task_options` for this
 * `Context` now has `identifier`, `step` and `description` attributes

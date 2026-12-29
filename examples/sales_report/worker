@@ -1,0 +1,3 @@
+#!/bin/bash
+set -e
+uv run rq worker --config worker_settings --queue-class tasktronaut.backends.rq.RqQueue "$@" default
