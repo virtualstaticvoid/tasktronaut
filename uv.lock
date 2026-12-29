@@ -974,16 +974,16 @@ wheels = [
 
 [[package]]
 name = "rq"
-version = "3.0.0"
+version = "3.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "croniter" },
     { name = "redis" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bb/dd/386529e533eef3d67e51a430566ebb24382e664168a6612e2260b6b12243/rq-3.0.0.tar.gz", hash = "sha256:b41e39b3c36ec3faf9e2402c638a0b25fe18ebb93a1cb15193bc69694f054618", size = 803458, upload-time = "2026-10-28T15:32:57.123Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/60/be/b2525069164b8d18160ec90e28681530de8bf27b3e09a77dcbf746486f80/rq-3.1.0.tar.gz", hash = "sha256:34c72fd08421a4271bc64257041ec1de3a82f0522e3b9434a1aa370e3910b71c", size = 806715, upload-time = "2026-12-10T04:25:18.555Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/b7/bfba8789d38b7a797d4c177969d8c7eaf9dac7d2dcbda61f2ba50d17330c/rq-3.0.0-py3-none-any.whl", hash = "sha256:71b92cb7b2880e0d0ac2a462945e3f09243122f61465cec4238689d8ddf2abf4", size = 143521, upload-time = "2026-10-28T15:32:52.626Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/b6/6c57a946100c58bfb66cae45de0b3591ba1f453706f09fbca7decdf0ce53/rq-3.1.0-py3-none-any.whl", hash = "sha256:ba5c2411ea868d9c080207a89d6cd85f4d7a1e1daaf5e2941777a48c8df92a8c", size = 144454, upload-time = "2026-12-10T04:25:06.474Z" },
 ]
 
 [[package]]
@@ -1388,7 +1388,7 @@ test = [
 requires-dist = [
     { name = "pydantic", specifier = ">=2.12.4" },
     { name = "redis", marker = "extra == 'rq'", specifier = ">=7.0.1" },
-    { name = "rq", marker = "extra == 'rq'", specifier = ">=3.0.0" },
+    { name = "rq", marker = "extra == 'rq'", specifier = ">=3.0.0,<4" },
 ]
 provides-extras = ["rq"]
 
@@ -1405,7 +1405,7 @@ dev = [
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "redis", specifier = ">=7.0.1" },
-    { name = "rq", specifier = ">=3.0.0" },
+    { name = "rq", specifier = ">=3.0.0,<4" },
     { name = "ruff", specifier = ">=0.14.4" },
     { name = "setuptools", specifier = ">=80.9.0" },
     { name = "sphinx", specifier = ">=5.0" },
@@ -1421,7 +1421,7 @@ docs = [
 ]
 rq = [
     { name = "redis", specifier = ">=7.0.1" },
-    { name = "rq", specifier = ">=3.0.0" },
+    { name = "rq", specifier = ">=3.0.0,<4" },
 ]
 test = [
     { name = "fakeredis", specifier = ">=2.40.0" },
