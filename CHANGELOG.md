@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+* Nested concurrent blocks now wait for the preceding step, and empty concurrent blocks no longer break the chain
+* Nested concurrent blocks and concurrent sub-processes no longer trigger an additional `on_started` call, consistent with sequential ones
+
 ### Security
 
 ## [0.5.0](https://github.com/virtualstaticvoid/tasktronaut/compare/v0.4.0...v0.5.0) - 2026-11-17

@@ -172,7 +172,7 @@ class ConcurrentProcess(Process):
             definition_class=self.definition.__qualname__,
         )
 
-        job = backend.enqueue_perform_start(**base_kwargs)
+        job = start_job or backend.enqueue_perform_start(**base_kwargs)
 
         jobs = []
         for step in self.steps:
@@ -191,8 +191,9 @@ class ConcurrentProcess(Process):
             )
             jobs.append(backend.enqueue_perform_task(**kwargs))
 
+        # an empty block must still wait for the step before it
         return backend.enqueue_perform_complete(
-            depends_on=jobs,
+            depends_on=jobs or job,
             **base_kwargs,
         )
 
